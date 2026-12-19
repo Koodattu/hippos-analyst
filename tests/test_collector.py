@@ -13,6 +13,7 @@ from urllib.error import HTTPError
 
 from hippos_analyst import api, collector, store
 from hippos_analyst.__main__ import main
+from hippos_analyst.server import Archive
 
 
 # Synthetic records shaped like the observed API, not downloaded personal data.
@@ -177,6 +178,78 @@ class CollectorTests(unittest.TestCase):
             self.clock.now = due
         self.assertEqual(self.run_worker(), "paused")
         self.assertEqual(len(self.calls), 0)
+
+    def test_isolated_runner_500_survives_restart_until_explicit_retry(self):
+        bad = api.runners_path(DAY, "H", "1")
+        other = api.runners_path(DAY, "H", "2")
+        self.payloads[api.races_path(DAY, "H")] = RACES + [{"race": dict(RACES[0]["race"], startNumber="2")}]
+        self.payloads[other] = []
+        self.run_worker(max_requests=2)
+        paths = []
+
+        def fetch(path):
+            paths.append(path)
+            if path == bad:
+                return api.Response(500, headers={"retry-after": "300"})
+            return self.fetch(path)
+
+        for _ in range(3):
+            self.assertEqual(self.run_worker(fetch=fetch), "retry")
+            self.assertEqual(store.status(self.db)["control"]["paused_until"], self.clock()+300)
+            self.assertEqual(self.run_worker(fetch=fetch), "retry")
+            self.clock.now += 300
+        self.assertEqual(paths, [bad, other, bad, bad])
+        self.db.close()
+        self.db = store.connect(self.path)
+        state = store.status(self.db)
+        self.assertEqual(state["jobs"], {"done": 3, "failed": 1})
+        self.assertEqual(state["failed_jobs"][0]["path"], bad)
+        self.assertIn("500", state["failed_jobs"][0]["last_error"])
+        self.assertIsNone(state["failed_jobs"][0]["last_success"])
+        day = Archive(self.db).coverage()["days"][0]
+        self.assertEqual((day["fields"], day["races"]), (1, 2))
+        self.assertEqual(self.run_worker(), "idle")
+        self.assertEqual(store.status(self.db)["counts"]["requests"], 6)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--db", str(self.path), "retry", bad]), 0)
+        self.assertEqual(self.run_worker(), "idle")
+        self.assertEqual(store.status(self.db)["jobs"], {"done": 4})
+        self.assertEqual(store.status(self.db)["counts"]["entries"], 1)
+        self.assertEqual(Archive(self.db).coverage()["days"][0]["fields"], 2)
+
+    def test_runner_500_streak_resets_after_successful_refresh(self):
+        path = api.runners_path(DAY, "H", "1")
+        self.payloads[api.races_path(DAY, "H")] = RACES + [{"race": dict(RACES[0]["race"], startNumber="2")}]
+        self.payloads[api.runners_path(DAY, "H", "2")] = []
+        self.run_worker(max_requests=2)
+        for _ in range(2):
+            self.assertEqual(self.run_worker(fetch=lambda p: api.Response(500) if p == path else self.fetch(p)), "retry")
+            self.clock.now += 60
+        self.assertEqual(self.run_worker(), "idle")
+        self.seed(refresh=True)
+        self.assertEqual(self.run_worker(max_requests=2), "limit")
+        self.assertEqual(self.run_worker(fetch=lambda _: api.Response(500)), "retry")
+        self.assertEqual(store.status(self.db)["jobs"], {"done": 2, "pending": 2})
+        self.assertEqual(store.status(self.db)["counts"]["entries"], 1)
+
+    def test_widespread_runner_500s_still_pause_after_five_requests(self):
+        self.payloads[api.races_path(DAY, "H")] = [
+            {"race": dict(RACES[0]["race"], startNumber=str(n))} for n in range(1, 7)]
+        self.run_worker(max_requests=2)
+        for _ in range(5):
+            self.assertEqual(self.run_worker(fetch=lambda _: api.Response(500)), "retry")
+            self.clock.now = store.status(self.db)["control"]["paused_until"]
+        self.assertEqual(self.run_worker(), "paused")
+        self.assertEqual(self.db.execute("SELECT count(DISTINCT path) FROM requests WHERE status=500").fetchone()[0], 5)
+        self.assertEqual(store.status(self.db)["jobs"], {"done": 2, "pending": 6})
+
+    def test_runner_500_without_a_healthy_peer_still_stops_collection(self):
+        self.run_worker(max_requests=2)
+        for _ in range(5):
+            self.assertEqual(self.run_worker(fetch=lambda _: api.Response(500)), "retry")
+            self.clock.now = store.status(self.db)["control"]["paused_until"]
+        self.assertEqual(self.run_worker(), "paused")
+        self.assertEqual(store.status(self.db)["jobs"], {"done": 2, "pending": 1})
 
     def test_service_cooldown_blocks_other_jobs_after_restart(self):
         for header in ('120', 'Thu, 23 Oct 2025 00:02:00 GMT'):

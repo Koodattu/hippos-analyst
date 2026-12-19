@@ -42,8 +42,11 @@ through batch boundaries, idle sleeps, cooldowns and daily-budget waits.
   One-time metadata upgrades and cached photos share the profile request allowance.
 - Historical collection proceeds one month at a time from the contiguous October
   2026 frontier. Twelve consecutive empty months persist a pause and stop the worker.
-- Access refusal, rate limiting, redirect, schema error, failed job or persistent
+- Access refusal, rate limiting, redirect, schema error, blocking failure or persistent
   pause stops the process. No stop or failed job is automatically cleared/retried.
+- [Isolated race failures](collection.md#isolated-race-failures) remain visible
+  in `failed_jobs` without stopping other work. Look for an `Isolated` log entry
+  with the path and HTTP 500 count. Use `retry` only after review.
 - A transient error ends the batch; a new batch can start only after the stored
   Retry-After/cooldown and at least 60 seconds. Five consecutive transient failures
   persist a stop. Idle batches wait 60 seconds rather than busy-looping.

@@ -16,7 +16,7 @@ def plan(db, enqueue=False, now=None):
     queued = 0
     if enqueue:
         state = db.execute('SELECT * FROM control').fetchone()
-        if state['paused_reason'] or state['paused_until']>now or db.execute("SELECT 1 FROM jobs WHERE status='failed' LIMIT 1").fetchone():
+        if state['paused_reason'] or state['paused_until']>now or store.has_blocking_failure(db):
             raise ValueError('Resolve existing stop, cooldown or failed jobs before result repair')
         for row in outdated:
             entries = json.loads(row['body'])

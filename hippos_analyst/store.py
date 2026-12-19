@@ -8,6 +8,19 @@ from pathlib import Path
 from . import directory_index, report_index
 from .api import races_path, runners_path, profile_path, horse_id
 
+# Persisted in jobs.last_error. All other failed jobs remain blocking.
+ISOLATED_RUNNER_ERROR = "HTTP 500 (isolated race, manual retry required)"
+
+
+def isolated_runner(job):
+    return (job['status'] == 'failed' and job['kind'] == 'runners'
+            and job['last_error'] == ISOLATED_RUNNER_ERROR)
+
+
+def has_blocking_failure(db):
+    return any(not isolated_runner(job) for job in db.execute(
+        "SELECT status,kind,last_error FROM jobs WHERE status='failed'"))
+
 
 def encode(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -340,7 +353,8 @@ def status(db):
         "counts": {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                    for table in ("meetings", "races", "entries", "horses", "snapshots", "requests", "horse_profiles", "horse_parties", "horse_parents")},
         "failed_jobs": [dict(row) for row in db.execute(
-            "SELECT path,last_error FROM jobs WHERE status='failed' ORDER BY path LIMIT 20")],
+            "SELECT path,last_error,attempts,last_success FROM jobs WHERE status='failed' "
+            "ORDER BY last_error IS ?,path LIMIT 20", (ISOLATED_RUNNER_ERROR,))],
     }
 
 

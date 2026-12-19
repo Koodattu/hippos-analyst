@@ -183,7 +183,7 @@ def seed(db, day, track, numbers, samples=3, interval=1800):
     state = db.execute('SELECT * FROM control').fetchone()
     if state['paused_reason'] or state['paused_until'] > time.time():
         raise ValueError('Collection is stopped or cooling down; no Toto seeds added')
-    if db.execute("SELECT 1 FROM jobs WHERE status='failed' LIMIT 1").fetchone():
+    if store.has_blocking_failure(db):
         raise ValueError('Investigate failed collection jobs before adding Toto work')
     for number in numbers:
         if not db.execute('SELECT 1 FROM entries WHERE date=? AND track=? AND race_number=? LIMIT 1', (day,track,number)).fetchone():

@@ -100,7 +100,9 @@ docker compose ps -a
 docker compose exec web tail -n 20 /data/hippos.background.log
 ```
 
-The worker exits on a persistent pause or failure. It has no automatic restart
+The worker exits on a persistent pause or blocking failure.
+[Isolated race failures](collection.md#isolated-race-failures) stay in the
+failed job list for manual retry while collection continues. There is no automatic restart
 loop. To pause deliberately, run the following and allow an in-flight request
 to finish. Investigate the stored reason and failed jobs before using `resume`
 and `docker compose start collector`.

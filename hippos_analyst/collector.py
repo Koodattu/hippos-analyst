@@ -11,6 +11,7 @@ from pathlib import Path
 from . import api, store, toto
 
 MIN_HIPPOS_DELAY = 1
+RUNNER_500_LIMIT = 3
 
 
 @contextmanager
@@ -61,6 +62,28 @@ def pause(db, reason, until=0):
     db.execute("UPDATE control SET paused_reason=?,paused_until=? WHERE id=1", (reason, until))
 
 
+def isolate_runner_failures(db, emit):
+    """Also recognize pending failures left by older workers, even if deferred."""
+    candidates = db.execute("""SELECT path FROM jobs WHERE status='pending' AND kind='runners'
+        AND last_error='HTTP 500' AND attempts>=?""", (RUNNER_500_LIMIT,)).fetchall()
+    for (path,) in candidates:
+        # Attempts are lifetime totals, including successful refreshes. Only count
+        # the uninterrupted run of HTTP 500s on this path in the request ledger.
+        failures = 0
+        for request in db.execute("SELECT id,status,outcome FROM requests WHERE path=? ORDER BY id DESC", (path,)):
+            if request['status'] != 500 or request['outcome'] != 'http_error':
+                break
+            failures += 1
+            first = request['id']
+        if failures < RUNNER_500_LIMIT:
+            continue
+        if not db.execute("""SELECT 1 FROM requests WHERE id>? AND outcome='ok'
+                AND path GLOB '/race/*/start/*' AND path!=? LIMIT 1""", (first, path)).fetchone():
+            continue
+        db.execute("UPDATE jobs SET status='failed',last_error=? WHERE path=?", (store.ISOLATED_RUNNER_ERROR, path))
+        emit(f"Isolated {path} after {failures} HTTP 500 responses. Review before using retry.")
+
+
 def run(db, *, max_requests=25, delay=15, daily_budget=500,
         fetch=None, clock=time.time, sleep=time.sleep, emit=print, provider='hippos', queue='all',
         pace_budget=False):
@@ -85,13 +108,18 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
         if control['paused_until'] > now:
             emit('Service cooldown has not elapsed; no request sent.')
             return 'retry'
-        if db.execute("SELECT 1 FROM jobs WHERE status='failed' LIMIT 1").fetchone():
+        if store.has_blocking_failure(db):
             emit('Failed jobs require investigation; no request sent.')
             return 'failed'
+        if provider == 'hippos' and queue == 'all' and completed == 0:
+            with db:
+                isolate_runner_failures(db, emit)
+        # After cooldown, give another due path a turn before repeating a 500.
         job = db.execute("SELECT * FROM jobs WHERE status='pending' AND next_attempt<=? "
                          "AND (path LIKE 'toto:%')=? AND (" + queue_filter + ") "
-                         "ORDER BY priority,date(json_extract(context,'$.date')) DESC,path LIMIT 1",
-                         (now, provider == 'toto')).fetchone()
+                         "ORDER BY CASE WHEN ? AND kind='runners' AND last_error='HTTP 500' THEN 1 ELSE 0 END,"
+                         "priority,date(json_extract(context,'$.date')) DESC,path LIMIT 1",
+                         (now, provider == 'toto', control['consecutive_failures'])).fetchone()
         if job is None:
             emit(f"No jobs due; completed {completed} requests in this run.")
             return "idle"
@@ -176,9 +204,13 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
                     db.execute("UPDATE jobs SET next_attempt=? WHERE path=?", (next_attempt, job["path"]))
                     db.execute("UPDATE control SET consecutive_failures=?,paused_until=max(paused_until,?) WHERE id=1",
                                (failures, next_attempt))
+                    if response.status == 500 and job['kind'] == 'runners':
+                        isolate_runner_failures(db, emit)
+                    reason = "Transport error" if response.status == 0 else f"HTTP {response.status}"
+                    emit(f"{reason} on {job['path']}. Consecutive failures {failures}. Cooldown {next_attempt-now:.0f}s.")
                     if failures >= 5:
                         pause(db, "Five consecutive transient failures; investigate before resuming", next_attempt)
-                    emit("Transient failure; retry recorded for a later run. No further requests this run.")
+                        emit("Collection paused. Investigate before resuming.")
                     return "retry"
                 pause(db, f"Unexpected HTTP {response.status}; investigate before resuming")
                 return "paused"

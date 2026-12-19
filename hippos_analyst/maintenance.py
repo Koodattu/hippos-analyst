@@ -30,8 +30,8 @@ def seed_history(db):
         jobs = db.execute("SELECT * FROM jobs WHERE kind IN ('calendar','races','runners') "
                           "AND json_extract(context,'$.date') BETWEEN ? AND ?", (days[0].isoformat(),days[-1].isoformat())).fetchall()
         # A queued refresh does not erase an earlier successful observation.
-        # Newly discovered fields must still be collected before advancing.
-        if any(j['last_success'] is None or j['status']=='failed' for j in jobs):
+        # Isolated runner failures remain coverage gaps but do not prevent older work.
+        if any((j['last_success'] is None or j['status']=='failed') and not store.isolated_runner(j) for j in jobs):
             return {'queued': 0, 'month': month.strftime('%Y-%m'), 'reason': 'month_pending'}
         known = {json.loads(j['context'])['date'] for j in jobs if j['kind']=='calendar'}
         missing = [day.isoformat() for day in days if day.isoformat() not in known]
@@ -63,7 +63,7 @@ def prepare(db, today, now, *, paced_budget=None):
     state = db.execute('SELECT * FROM control').fetchone()
     if state['paused_reason'] or state['paused_until'] > now:
         raise ValueError('Collection is paused or cooling down')
-    if db.execute("SELECT 1 FROM jobs WHERE status='failed' LIMIT 1").fetchone():
+    if store.has_blocking_failure(db):
         raise ValueError('Investigate failed jobs before scheduling more work')
     # Check the historical frontier before adding this wake-up's refresh work.
     history = seed_history(db)
@@ -109,13 +109,14 @@ def run(db, today, *, max_requests=40, delay=30, daily_budget=200, pace_budget=F
         return 'paused'
     if state['paused_until'] > clock():
         return 'retry'
-    if db.execute("SELECT 1 FROM jobs WHERE status='failed' LIMIT 1").fetchone():
+    if store.has_blocking_failure(db):
         return 'failed'
     now = clock()
     if db.execute('SELECT count(*) FROM requests WHERE started_at>=?',(now-now%86400,)).fetchone()[0] >= daily_budget:
         emit('Combined daily budget reached; no work scheduled.')
         return 'budget'
     with db:
+        collector.isolate_runner_failures(db, emit)
         plan = prepare(db,today,now,paced_budget=daily_budget if pace_budget else None)
     with db:
         directory_index.backfill_activity(db)

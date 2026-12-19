@@ -48,6 +48,9 @@ unless `--refresh` is specified. A seed command accepts up to 366 days.
   without reserving or sending a request. Timed cooldowns expire without `resume`;
   five consecutive transient failures instead require an explicit persistent-stop
   recovery after investigation.
+- After a runner list returns HTTP 500, another due job in the same queue gets
+  priority once the cooldown expires. No extra requests are made to test availability.
+  See [isolated race failures](#isolated-race-failures) for the retry limit.
 - HTTP 404/410 mark a job failed and stop that run, rather than interpreting a missing
   endpoint as a successfully collected empty race. Other unexpected statuses pause.
 - Schema errors pause the collector and retain existing normalized data. Failed
@@ -78,6 +81,35 @@ python -m hippos_analyst resume
 
 `retry` only changes a failed job, does not clear a stop and sends no request.
 Never automatically resume access refusals or provider objections.
+
+## Isolated race failures
+
+The collector stops automatic retries for a Hippos runner list when its last
+three or more attempts in a row returned HTTP 500 and a different runner list
+was successfully saved since the streak began. The request ledger supplies both
+checks. A successful refresh ends the streak. Lifetime attempts alone never
+qualify a job. An older pending job can qualify before another request, even
+when its individual retry time was deferred. Existing pauses and service-wide
+cooldowns still apply. Five consecutive transient failures still stop collection.
+
+The job stays `failed` with `HTTP 500 (isolated race, manual retry required)`.
+Only that failure is nonblocking. Other queues and older months can proceed.
+Missing fields remain missing and any previous observations stay intact.
+The worker log records the path and streak length. The `status` command and
+background JSON list up to 20 failed jobs, blocking failures first, with total
+attempts and last success. A null last success means no observation.
+
+After investigating, requeue just the affected path. For example, from the
+Compose project directory on the host, use the following commands.
+
+```sh
+docker compose exec web python -m hippos_analyst --db /data/hippos.sqlite3 status
+docker compose exec web python -m hippos_analyst --db /data/hippos.sqlite3 retry /race/2011-06-20/LO/start/21
+```
+
+The next eligible collection pass can try that path again. Another HTTP 500
+can immediately isolate it again because `retry` preserves the request ledger.
+An isolated failure alone requires no `resume`.
 
 ## Gradual historical collection
 
@@ -221,8 +253,8 @@ schedule argument. The command holds the existing worker lock through planning
 and all three collection phases. It has no background subprocesses and does not
 clear pauses, reset budgets or retry failed jobs. The bounded CLI defaults to 30-second
 spacing and 200 combined attempts per UTC day. The continuous worker now uses
-the owner-approved 15-second spacing and 2,000-attempt daily cap. Any failed job now blocks both
-ordinary providers and maintenance until investigated.
+the owner-approved 15-second spacing and 2,000-attempt daily cap. Failed jobs
+block both providers and maintenance except for isolated race failures.
 
 Each wake-up permits at most 20 refresh, 10 profile and 10 historical requests.
 Unused shares are not borrowed, so maintenance cannot consume extra requests just
@@ -248,8 +280,9 @@ become new roots.
 
 History gets its own request share. Starting from October 2026, planning fills
 missing calendar days, then walks backward one month at a time. Every discovered
-calendar/race/field must have a successful observation before that month establishes
-the frontier. A pending refresh does not erase earlier coverage. The isolated
+calendar/race/field must have a successful observation for complete coverage.
+Planning can advance past isolated runner failures. A pending refresh does not
+erase earlier coverage. The isolated
 October 2025 sample cannot skip intervening months. Pending historical work blocks
 another month's seeds; twelve consecutive observed empty months stop expansion
 for investigation. Profile completion never establishes racing-history coverage.
@@ -260,7 +293,7 @@ without a sign-in trigger, OS service or Codex automation. It keeps the shared l
 for its lifetime, calculates the current Helsinki date per pass, records rotating
 logs/status and checks SQLite integrity. It continues between batches without
 an hourly wait, sleeps through the UTC daily cap or provider cooldown, and exits
-on a persistent pause or failed job. See [background operation](background.md).
+on a persistent pause or blocking failure. See [background operation](background.md).
 No extra Toto polling or new Toto targets are scheduled.
 
 The twelve-empty-month boundary now persists a collector pause before scheduling

@@ -86,6 +86,38 @@ class MaintenanceTests(unittest.TestCase):
         result=maintenance.seed_history(self.db)
         self.assertEqual((result['month'],result['queued']),('2026-09',30))
 
+    def test_legacy_deferred_runner_500_does_not_block_older_history(self):
+        for n in range(31):
+            self.calendar((date(2026,10,1)+timedelta(days=n)).isoformat(), True)
+        path = api.runners_path(self.today, 'LO', '21')
+        peer = api.runners_path(self.today, 'LO', '20')
+        for number in ('20','21'):
+            store.enqueue(self.db, api.runners_path(self.today,'LO',number), 'runners',
+                          {'date':self.today,'track':'LO','number':number})
+        # An older worker retried one field even after saving another, then stopped.
+        with self.db:
+            for attempt in range(20):
+                if attempt == 15:
+                    self.db.execute("INSERT INTO requests(path,started_at,status,outcome) VALUES(?,?,200,'ok')",
+                                    (peer,self.clock()))
+                    self.db.execute("UPDATE jobs SET status='done',last_success=? WHERE path=?", (self.clock(),peer))
+                self.db.execute("INSERT INTO requests(path,started_at,status,outcome) VALUES(?,?,500,'http_error')",
+                                (path,self.clock()))
+                self.clock.now += 60
+            self.db.execute("UPDATE jobs SET attempts=20,last_error='HTTP 500',next_attempt=? WHERE path=?",
+                            (self.clock()+86400,path))
+        def fetch(request):
+            self.assertNotEqual(request,path)
+            return response([])
+        for _ in range(2):
+            self.assertEqual(maintenance.run(self.db,'2026-11-10',max_requests=4,clock=self.clock,
+                             sleep=self.clock.sleep,fetch=fetch,emit=lambda _:None),'limit')
+        self.assertEqual(self.db.execute("SELECT count(*) FROM jobs WHERE path LIKE '/race/search/2026-09-%'").fetchone()[0],30)
+        row = self.db.execute("SELECT status,attempts,last_success FROM jobs WHERE path=?", (path,)).fetchone()
+        self.assertEqual(tuple(row), ('failed',20,None))
+        self.db.execute("UPDATE jobs SET status='failed',last_error='HTTP 404' WHERE path=?", (peer,))
+        self.assertEqual(maintenance.run(self.db,self.today,clock=self.clock,fetch=fetch),'failed')
+
     def test_history_stops_after_twelve_consecutive_empty_months(self):
         month=date(2026,10,1)
         for _ in range(12):

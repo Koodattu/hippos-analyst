@@ -29,10 +29,11 @@ nationwide completeness are unknown; an empty response is not proof of either.
 - Contiguous months with all discovered racing jobs observed: **one (October 2026)**.
 - Consecutive completely empty historical months: **0**.
 
-Finish unobserved fields before extending the historical window. Once pending
-historical work is done and no failed jobs or stop is present, seed one preceding month,
-at priority 100, and move the frontier only when its calendar/race/field jobs
-complete. Existing jobs deduplicate the isolated sample. Continue backward month
+Once pending historical work is done and no blocking failure or stop is present,
+seed one preceding month at priority 100. Planning can pass an
+[isolated runner failure](collection.md#isolated-race-failures) while the field
+remains failed. A month with an unobserved field still has incomplete coverage.
+Existing jobs deduplicate the isolated sample. Continue backward month
 by month. After twelve consecutive empty historical months, stop expansion and
 investigate archive depth rather than crawling indefinitely into empty years.
 Report coverage as observed snapshots, never a verified copy of the provider.
@@ -62,7 +63,7 @@ from October 2026; twelve consecutive empty historical months persist a stop.
 The isolated October 2025 sample cannot skip intervening history.
 
 Provider objections, access refusals, rate limits, redirects, schema changes and
-failed jobs stop the worker. It never clears a stop or retries a failed-status job.
+blocking failures stop the worker. It never clears a stop or retries a failed-status job.
 Transient failures end the pass; the worker waits at least 60 seconds and until
 Retry-After/cooldown expires before a new pass. Five consecutive transient failures
 persist a stop. Empty work queues sleep rather than busy-looping.
