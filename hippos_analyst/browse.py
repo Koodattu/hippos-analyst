@@ -3,7 +3,7 @@
 import json
 import re
 
-from . import api
+from . import api, directory_index, packing
 
 
 def numeric(value):
@@ -18,10 +18,11 @@ def prepare(archive):
 
 
 def visible(archive, *, rowids=False):
+    dq = "e.dq" if packing.enabled(archive.db) else "json_extract(e.data,'$.disqualifiedCode')"
     return f"""WITH visible AS (
-        SELECT e.*, {'e.rowid AS entry_id,' if rowids else ''} result_known(e.absent,e.placing,json_extract(e.data,'$.disqualifiedCode')) AS result_known,
-            result_win(e.absent,e.placing,json_extract(e.data,'$.disqualifiedCode')) AS result_win,
-            result_place(e.absent,e.placing,json_extract(e.data,'$.disqualifiedCode')) AS result_place
+        SELECT e.*, {'e.rowid AS entry_id,' if rowids else ''} result_known(e.absent,e.placing,{dq}) AS result_known,
+            result_win(e.absent,e.placing,{dq}) AS result_win,
+            result_place(e.absent,e.placing,{dq}) AS result_place
         FROM entries e WHERE {archive.entry_filter()}) """
 
 
@@ -62,39 +63,51 @@ def followed_activity(archive, params, today):
             groups[key]['name'] = row['label']
             parties.setdefault(row['horse_id'], []).append(key)
 
-    source, args = visible(archive,rowids=True), []
-    filters = ['v.horse_id IN (SELECT value FROM json_each(?))']
-    args.append(json.dumps(list(horses.union(parties))))
-    for role in ('driver', 'trainer'):
-        ids = [identity for kind, identity in groups if kind == role]
-        if ids:
-            filters.append(f"CAST(json_extract(v.data,'$.{role}Id') AS TEXT) IN (SELECT value FROM json_each(?))")
-            args.append(json.dumps(ids))
+    source, args, filters = visible(archive,rowids=True), [], []
     # Keep only the latest five past starts for each followed subject. All future
     # fields are still classified individually (including already settled races).
+    compact = packing.enabled(db)
+    races, planned = ('race_rows', 'r.planned_time') if compact else ('races', "json_extract(r.data,'$.plannedTime')")
     recent = set()
     subjects = {'horse': horses.union(parties)}
     for role in ('driver','trainer'):
         subjects[role] = [identity for kind,identity in groups if kind == role]
     for role, identities in subjects.items():
-        column = 'horse_id' if role == 'horse' else f"CAST(json_extract(e.data,'$.{role}Id') AS TEXT)"
+        if not identities and role != 'horse':
+            continue
+        args.append(json.dumps(list(identities)))
+        if compact:
+            filters.append(f"u.{role} IN (SELECT id FROM actors WHERE identity IN (SELECT value FROM json_each(?)))")
+        else:
+            filters.append(f"{packing.identity(db, role, 'v.')} IN (SELECT value FROM json_each(?))")
+        column = packing.identity(db, role, 'e.')
         for identity in identities:
             recent.update(row[0] for row in db.execute(source + f"""SELECT e.entry_id FROM visible e
-                JOIN races r ON (r.date,r.track,r.number)=(e.date,e.track,e.race_number)
+                JOIN {races} r ON (r.date,r.track,r.number)=(e.date,e.track,e.race_number)
                 WHERE {column}=? AND e.date<?
-                ORDER BY e.date DESC,json_extract(r.data,'$.plannedTime') DESC,e.track DESC,
+                ORDER BY e.date DESC,{planned} DESC,e.track DESC,
                          CAST(e.race_number AS INTEGER) DESC,CAST(e.program_number AS INTEGER) DESC LIMIT 5""",
                 (identity,today)))
-    query = source + """SELECT v.*, m.city, json_extract(m.data,'$.formattedTrackName') AS venue,
-        json_extract(m.data,'$.canceled') AS canceled, json_extract(r.data,'$.plannedTime') AS time
+    if compact:
+        # Drive from the date index even for mixed horse/person lists. Starting
+        # at the entries view makes SQLite scan the entire runner history.
+        membership = ("v.entry_id IN (SELECT u.id FROM fields f CROSS JOIN runners u "
+                      "WHERE u.field=f.id AND f.date>=? AND (" +
+                      ' OR '.join(filters) + ") UNION ALL SELECT value FROM json_each(?))")
+    else:
+        membership = ("(v.date>=? AND (" + ' OR '.join(filters) +
+                      ")) OR v.entry_id IN (SELECT value FROM json_each(?))")
+    query = source + f"""SELECT v.*, m.city, json_extract(m.data,'$.formattedTrackName') AS venue,
+        json_extract(m.data,'$.canceled') AS canceled, {planned} AS time
         FROM visible v JOIN meetings m USING(date,track)
-        JOIN races r ON r.date=v.date AND r.track=v.track AND r.number=v.race_number
-        WHERE (v.date>=? AND (""" + ' OR '.join(filters) + """)) OR v.entry_id IN (SELECT value FROM json_each(?))
+        JOIN {races} r ON r.date=v.date AND r.track=v.track AND r.number=v.race_number
+        WHERE """ + membership + """
         ORDER BY v.date DESC,time DESC,v.track DESC,CAST(v.race_number AS INTEGER) DESC,
                  CAST(v.program_number AS INTEGER) DESC"""
+    dq = 'dq' if compact else "json_extract(data,'$.disqualifiedCode')"
     settled_today = {tuple(row) for row in db.execute(
-        """SELECT DISTINCT track,race_number FROM entries WHERE date=?
-           AND result_known(absent,placing,json_extract(data,'$.disqualifiedCode'))""", (today,))}
+        f"""SELECT DISTINCT track,race_number FROM entries WHERE date=?
+           AND result_known(absent,placing,{dq})""", (today,))}
     for row in db.execute(query, [today,*args,json.dumps(sorted(recent))]):
         entry = json.loads(row['data'])
         keys = [('horse', row['horse_id']), ('driver', str(entry.get('driverId'))),
@@ -132,13 +145,32 @@ def order_by(params, columns, default):
     return f'({expression}) IS NULL, {expression} {direction}, {default}'
 
 
-def page(db, source, args, ordering, offset, limit=30, total=None):
+def page(db, source, args, ordering, offset, limit=30, total=None, *, by_id=False, recent=None):
     if total is None:
         total = db.execute(source + ' SELECT count(*) FROM filtered', args).fetchone()[0]
     offset = min(offset, max(0, (total - 1) // limit * limit))
-    rows = db.execute(source + f' SELECT * FROM filtered ORDER BY {ordering} LIMIT ? OFFSET ?',
-                      (*args, limit, offset))
+    if by_id:
+        # Select the page before decoding runner and race bodies for display.
+        sql, params = recent or (source + f' SELECT entry_id FROM filtered ORDER BY {ordering}', args)
+        ids = [r[0] for r in db.execute(sql + ' LIMIT ? OFFSET ?', (*params, limit, offset))]
+        rows = db.execute(source + f' SELECT * FROM filtered WHERE entry_id IN (SELECT value FROM json_each(?)) ORDER BY {ordering}',
+                          (*args, json.dumps(ids)))
+    else:
+        rows = db.execute(source + f' SELECT * FROM filtered ORDER BY {ordering} LIMIT ? OFFSET ?',
+                          (*args, limit, offset))
     return {'rows': [dict(row) for row in rows], 'total': total, 'offset': offset, 'limit': limit}
+
+
+def recent_activity(db, role, identity, today, upcoming):
+    # For busy profiles walk the date index only to the end of the requested
+    # page. The ordering and the two result predicates mirror activity().
+    known = 'result_known(u.absent,u.placing,u.dq)'
+    period = f'f.date>=? AND NOT {known}' if upcoming else f'(f.date<? OR {known})'
+    membership = directory_index.entry_filter(db, 'u.id')
+    return (f"""SELECT u.id FROM fields f CROSS JOIN runners u
+        WHERE u.field=f.id AND u.{role} IN (SELECT id FROM actors WHERE identity=?)
+        AND {period} AND {membership} ORDER BY f.date {'ASC' if upcoming else 'DESC'},
+        f.track,number(f.race_number),f.race_number,number(u.program),u.program""", (identity,today))
 
 
 FINNISH_ORDER = str.maketrans({'å':'{a','ä':'{b','ö':'{c'})
@@ -235,21 +267,28 @@ def directory(archive, kind, params):
     return result
 
 
-def activity_condition(role):
-    return 'horse_id=?' if role == 'horse' else f"CAST(json_extract(v.data,'$.{role}Id') AS TEXT)=?"
+def activity_condition(db, role):
+    return packing.identity(db, role, 'v.') + '=?'
 
 
 def activity_summary(archive, role, identity, today, names):
     source = visible(archive)
-    condition = activity_condition(role)
+    condition = activity_condition(archive.db, role)
     totals = archive.db.execute("""SELECT entries,horses,results,wins,source_name,fetched_at
         FROM directory_activity WHERE role=? AND id=? AND stats_at=fetched_at""", (role,identity)).fetchone()
     if totals:
         summary = {key:totals[key] for key in ('entries','horses','results','wins')}
         if role == 'horse':
             summary['horses'] = 1
-        summary['upcoming'] = archive.db.execute(source + f"""SELECT count(*) FROM visible v
-            WHERE {condition} AND date>=? AND NOT result_known""", (identity,today)).fetchone()[0]
+        if packing.enabled(archive.db) and totals['entries'] > 100:
+            membership = directory_index.entry_filter(archive.db, 'u.id')
+            summary['upcoming'] = archive.db.execute(f"""SELECT count(*)
+                FROM fields f CROSS JOIN runners u WHERE f.date>=? AND u.field=f.id
+                AND u.{role} IN (SELECT id FROM actors WHERE identity=?) AND {membership}
+                AND NOT result_known(u.absent,u.placing,u.dq)""", (today,identity)).fetchone()[0]
+        else:
+            summary['upcoming'] = archive.db.execute(source + f"""SELECT count(*) FROM visible v
+                WHERE {condition} AND date>=? AND NOT result_known""", (identity,today)).fetchone()[0]
     else:
         summary = dict(archive.db.execute(source + f"""SELECT count(*) AS entries,count(DISTINCT horse_id) AS horses,
             coalesce(sum(result_known),0) AS results,coalesce(sum(result_win),0) AS wins,
@@ -281,8 +320,9 @@ def activity(archive, params, limit=30):
     names = archive.person_names(scoped=params.get('sort') not in ('driver','trainer'))
     archive.db.create_function('person_name', 2, names.resolve, deterministic=True)
     summary, person = activity_summary(archive, role, identity, today, names)
-    source, args = visible(archive), []
-    condition = activity_condition(role)
+    compact = packing.enabled(archive.db)
+    source, args = visible(archive, rowids=compact), []
+    condition = activity_condition(archive.db, role)
     source += f""", scoped AS (SELECT v.*,m.city,m.data AS meeting_data,
         r.data AS race_data,json_extract(v.data,'$.horseName') AS horse_name,
         person_name(CAST(json_extract(v.data,'$.driverId') AS TEXT),json_extract(v.data,'$.driverName')) AS driver_name,
@@ -308,8 +348,11 @@ def activity(archive, params, limit=30):
         columns = {'name': 'fold(name) COLLATE FINNISH', 'entries': 'entries', 'last_date': 'last_date', 'next_date': 'next_date'}
         result = page(archive.db, source, args, order_by(params, columns, 'fold(name) COLLATE FINNISH,id'), offset, limit, total)
     else:
-        source += ', filtered AS (SELECT * FROM scoped WHERE upcoming=? AND instr(fold(horse_name),?)>0'
-        args += [int(period == 'upcoming'), query.casefold()]
+        source += ', filtered AS (SELECT * FROM scoped WHERE upcoming=?'
+        args.append(int(period == 'upcoming'))
+        if query:
+            source += ' AND instr(fold(horse_name),?)>0'
+            args.append(query.casefold())
         if period == 'upcoming':
             source += ' AND date>=?'
             args.append(today)
@@ -328,8 +371,14 @@ def activity(archive, params, limit=30):
                    'prize': 'CASE WHEN has_result THEN number(prize) END'}
         columns['status'] = 'absent'
         default = f"date {'ASC' if period == 'upcoming' else 'DESC'},track,number(race_number),race_number,number(program_number),program_number"
-        result = page(archive.db, source, args, order_by(params, columns, default), offset, limit, total)
+        recent = None
+        if compact and total is not None and not params.get('sort') and summary['entries'] > 1000:
+            recent = recent_activity(archive.db, role, identity, today, period == 'upcoming')
+        result = page(archive.db, source, args, order_by(params, columns, default), offset, limit, total,
+                      by_id=compact, recent=recent)
         for row in result['rows']:
+            row.pop('entry_id', None)
+            packing.public_entry(row)
             for key in ('data', 'meeting_data', 'race_data'):
                 row[key] = json.loads(row[key])
             row['data'] = names.entry(row['data'])

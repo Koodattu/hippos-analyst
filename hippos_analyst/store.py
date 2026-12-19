@@ -5,7 +5,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from . import directory_index, report_index
+from . import directory_index, packing, report_index
 from .api import races_path, runners_path, profile_path, horse_id
 
 # Persisted in jobs.last_error. All other failed jobs remain blocking.
@@ -34,6 +34,12 @@ def connect(path):
     db.execute("PRAGMA foreign_keys = ON")
     db.execute("PRAGMA journal_mode = WAL")
     version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version == 2:
+        packing.register(db)
+        db.execute("CREATE INDEX IF NOT EXISTS requests_path_success ON requests(path,id DESC) WHERE outcome='ok'")
+        directory_index.initialize(db)
+        report_index.initialize(db)
+        return db
     if version not in (0, 1):
         db.close()
         raise ValueError(f"Unsupported database version: {version}")
@@ -233,6 +239,9 @@ def save_response(db, job, records, request_id, now):
     digest = hashlib.sha256((body if version == 1 else str(version)+':'+body).encode("utf-8")).hexdigest()
     db.execute("INSERT OR IGNORE INTO snapshots(path,sha256,first_seen,body,parser_version) VALUES(?,?,?,?,?)",
                (job["path"], digest, now, body, version))
+    compact = packing.enabled(db)
+    if compact:
+        packing.compact_recent(db)
     directory_index.catch_up(db)
     report_index.catch_up(db)
     snapshot_id = db.execute("SELECT id FROM snapshots WHERE path=? AND sha256=?",
@@ -252,7 +261,7 @@ def save_response(db, job, records, request_id, now):
         if context.get('refresh_after'):
             return enqueue_refresh(db, path, kind, child_context, job['priority'], now, context['refresh_after'])
         return enqueue(db, path, kind, child_context, job['priority'], True)
-    for record in records:
+    for position, record in enumerate(records):
         data = encode(record)
         if job["kind"] == "calendar":
             track = record["trackCode"]
@@ -266,11 +275,17 @@ def save_response(db, job, records, request_id, now):
             discover(races_path(day, track), "races", {"date": day, "track": track})
         elif job["kind"] == "races":
             track, number = context["track"], record["startNumber"]
-            db.execute("""INSERT INTO races VALUES(?,?,?,?,?,?,?,?)
-                ON CONFLICT(date,track,number) DO UPDATE SET breed=excluded.breed,start_form=excluded.start_form,
-                distance=excluded.distance,data=excluded.data,fetched_at=excluded.fetched_at""",
-                (day, track, number, record.get("eventType"), record.get("startForm"),
-                 record.get("baseDistance"), data, now))
+            row = (day, track, number, record.get("eventType"), record.get("startForm"),
+                   record.get("baseDistance"))
+            update = """ ON CONFLICT(date,track,number) DO UPDATE SET breed=excluded.breed,
+                start_form=excluded.start_form,distance=excluded.distance,data=excluded.data,
+                fetched_at=excluded.fetched_at"""
+            if compact:
+                db.execute("INSERT INTO race_rows VALUES(?,?,?,?,?,?,?,?,?,?)" + update +
+                           ",list_id=excluded.list_id,planned_time=excluded.planned_time",
+                           (*row, position, now, snapshot_id, record.get('plannedTime')))
+            else:
+                db.execute("INSERT INTO races VALUES(?,?,?,?,?,?,?,?)" + update, (*row, data, now))
             discover(runners_path(day, track, number), "runners",
                      {"date": day, "track": track, "number": number})
     if job['kind'] == 'calendar':
@@ -283,17 +298,19 @@ def save_response(db, job, records, request_id, now):
         # A response is the entire current field. Historical versions remain in snapshots.
         key = (day, context["track"], context["number"])
         changed_fields = directory_index.field_ids(db, *key)
-        db.execute("DELETE FROM entries WHERE date=? AND track=? AND race_number=?",
-                   (day, context["track"], context["number"]))
+        if not compact:
+            db.execute("DELETE FROM entries WHERE date=? AND track=? AND race_number=?", key)
         for record in records:
             db.execute("""INSERT INTO horses VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name,breed=excluded.breed,country=excluded.country,fetched_at=excluded.fetched_at""",
                 (record["horseId"], record["horseName"], record.get("horseBreed"),
                  record.get("horseRegistrationCountry"), now))
-            db.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (day, context["track"], context["number"], record["programNumber"], record["horseId"],
-                 record.get("placing"), record.get("kilometerTime"), record.get("price"),
-                 record.get("absent"), encode(record), now))
+            if not compact:
+                db.execute("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (*key, record["programNumber"], record["horseId"], record.get("placing"),
+                     record.get("kilometerTime"), record.get("price"), record.get("absent"), encode(record), now))
+        if compact:
+            packing.save_field(db, key, snapshot_id, records, now)
         new = not changed_fields
         if (new or not changed_report) and directory_index.merge_field(db, key, records, now, new=new):
             changed_fields = []

@@ -13,15 +13,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from . import prediction_features as features, prediction_store as persistence
+from . import packing, prediction_features as features, prediction_store as persistence
 
 
 def snapshot(database, destination=':memory:'):
     target = sqlite3.connect(destination)
-    with closing(sqlite3.connect(Path(database).resolve().as_uri()+'?mode=ro', uri=True)) as source:
+    with closing(packing.readonly(Path(database))) as source:
         source.backup(target)
     target.row_factory = sqlite3.Row
-    return target
+    return packing.register(target)
 
 
 def softmax(scores, temperature=1):
@@ -117,7 +117,7 @@ def forecast_eligible(group, report, now):
 
 def selected_inputs(database, select):
     """Read one WAL snapshot and release it before scoring or writing predictions."""
-    with closing(sqlite3.connect(Path(database).resolve().as_uri()+'?mode=ro', uri=True)) as db:
+    with closing(packing.readonly(Path(database))) as db:
         db.row_factory = sqlite3.Row
         db.execute('BEGIN')
         token = db.execute("SELECT coalesce(max(id),0) FROM requests WHERE outcome='ok'").fetchone()[0]
@@ -281,7 +281,7 @@ def main():
         return
     last_token = None
     while True:
-        with closing(sqlite3.connect(Path(args.db).resolve().as_uri()+'?mode=ro',uri=True)) as db:
+        with closing(packing.readonly(Path(args.db))) as db:
             token = race_watermark(db)
         if token != last_token:
             print(json.dumps({'created_at': time.time(), 'eligible_forecasts': predict(args.db,args.model)}),flush=True)

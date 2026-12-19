@@ -4,7 +4,7 @@ import json
 import time
 from dataclasses import dataclass
 
-from . import api, directory_index, prediction_features, race_results
+from . import api, directory_index, packing, prediction_features, race_results
 from .browse import numeric
 
 
@@ -25,7 +25,12 @@ class DailyStats:
 
 def refresh_day(db, day):
     db.execute("DELETE FROM report_fields WHERE date=?", (day,))
-    db.execute("DELETE FROM leaderboard_days WHERE date=?", (day,))
+    compact = packing.enabled(db)
+    if compact:
+        db.executemany("DELETE FROM scores WHERE role=? AND day=?",
+                       ((role, int(day.replace('-', ''))) for role in range(len(packing.ROLES))))
+    else:
+        db.execute("DELETE FROM leaderboard_days WHERE date=?", (day,))
     totals = {}
     fields = []
     # Preserve the archive's tie order when two observations supply different display names.
@@ -61,9 +66,12 @@ def refresh_day(db, day):
                     if prize is not None:
                         stats.money = (stats.money or 0) + prize
     db.executemany("INSERT INTO report_fields VALUES(?,?,?,?,?,?,?,?)", fields)
-    db.executemany("INSERT INTO leaderboard_days VALUES(?,?,?,?,?,?,?,?)",
-                   ((day,role,identity,s.name,s.starts,s.wins,s.podiums,s.money)
-                    for (role,identity),s in totals.items()))
+    rows = ((day,role,identity,s.name,s.starts,s.wins,s.podiums,s.money)
+            for (role,identity),s in totals.items())
+    if compact:
+        packing.save_scores(db, rows)
+    else:
+        db.executemany("INSERT INTO leaderboard_days VALUES(?,?,?,?,?,?,?,?)", rows)
 
 
 def catch_up(db):

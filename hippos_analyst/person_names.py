@@ -3,6 +3,8 @@
 import json
 from itertools import chain
 
+from . import directory_index, packing
+
 
 def full_driver_name(entry):
     parts = [entry.get('driverFirstName'), entry.get('driverLastName')]
@@ -37,6 +39,23 @@ class PersonNames:
         def scope(role):
             return (f" AND CAST(json_extract(data,'$.{role}Id') AS TEXT) IN (SELECT value FROM json_each(?))"
                     if identities is not None else '')
+        profiles = (json.loads(row[0]) for row in db.execute(
+            "SELECT data FROM horse_profiles WHERE json_extract(data,'$.trainerId') IS NOT NULL" + scope('trainer'), args))
+        if packing.enabled(db):
+            membership = directory_index.entry_filter(db, 'r.id')
+            restriction = 'AND a.identity IN (SELECT value FROM json_each(?))' if args else ''
+
+            def evidence(role):
+                rows = db.execute(f"""SELECT a.identity,a.evidence FROM actors a
+                    WHERE EXISTS (SELECT 1 FROM runners r WHERE r.{role}=a.id AND {membership})
+                    {restriction} ORDER BY a.identity,a.evidence""", args)
+                for identity, data in rows:
+                    parts = json.loads(data)
+                    if role == 'driver':
+                        yield dict(driverId=identity, driverFirstName=parts[0], driverLastName=parts[1])
+                    else:
+                        yield dict(trainerId=identity, trainerName=parts[0])
+            return cls(chain(evidence('driver'), evidence('trainer'), profiles))
         drivers = (dict(driverId=row[0], driverFirstName=row[1], driverLastName=row[2])
                    for row in db.execute(f"""SELECT DISTINCT CAST(json_extract(data,'$.driverId') AS TEXT),
                        nullif(json_extract(data,'$.driverFirstName'),''),nullif(json_extract(data,'$.driverLastName'),'')
@@ -45,8 +64,6 @@ class PersonNames:
                     for row in db.execute(f"""SELECT DISTINCT CAST(json_extract(data,'$.trainerId') AS TEXT),
                         nullif(json_extract(data,'$.trainerName'),'') FROM entries INDEXED BY entries_trainer_names
                         WHERE {entry_filter}{scope('trainer')}""", args))
-        profiles = (json.loads(row[0]) for row in db.execute(
-            "SELECT data FROM horse_profiles WHERE json_extract(data,'$.trainerId') IS NOT NULL" + scope('trainer'), args))
         return cls(chain(drivers, trainers, profiles))
 
     def __init__(self, entries):

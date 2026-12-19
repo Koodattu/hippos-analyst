@@ -2,7 +2,7 @@
 
 import json
 
-from . import api, race_results
+from . import api, packing, race_results
 
 
 def listed_meetings(one_day=False):
@@ -26,10 +26,10 @@ def hidden_keys(day=None):
             + listed_meetings(bool(day)) + " CROSS JOIN json_each(list.body) r")
 
 
-def entry_filter(db):
+def entry_filter(db, column='rowid'):
     if not db.execute("SELECT 1 FROM directory_hidden_races LIMIT 1").fetchone():
         return '1'
-    return """rowid NOT IN (SELECT e.rowid FROM directory_hidden_races h CROSS JOIN entries e
+    return f"""{column} NOT IN (SELECT e.rowid FROM directory_hidden_races h CROSS JOIN entries e
               WHERE e.date=h.date AND e.track=h.track AND e.race_number=h.number)"""
 
 
@@ -49,8 +49,8 @@ class LatestName:
 
 
 def field_ids(db, day, track, number):
-    return db.execute("""SELECT horse_id,CAST(json_extract(data,'$.driverId') AS TEXT),
-        CAST(json_extract(data,'$.trainerId') AS TEXT) FROM entries
+    return db.execute(f"""SELECT horse_id,{packing.identity(db,'driver')},
+        {packing.identity(db,'trainer')} FROM entries
         WHERE date=? AND track=? AND race_number=?""", (day, track, number)).fetchall()
 
 
@@ -66,8 +66,8 @@ def merge_field(db, key, records, now, *, new):
     prior_pairs = set()
     if new:
         # A horse's own history is short, even if its driver has thousands of starts.
-        for horse, driver, trainer in db.execute(f"""SELECT horse_id,CAST(json_extract(data,'$.driverId') AS TEXT),
-                CAST(json_extract(data,'$.trainerId') AS TEXT) FROM entries
+        for horse, driver, trainer in db.execute(f"""SELECT horse_id,{packing.identity(db,'driver')},
+                {packing.identity(db,'trainer')} FROM entries
                 WHERE horse_id IN (SELECT value FROM json_each(?)) AND (date,track,race_number)!=(?,?,?)
                 AND {entry_filter(db)}""", (json.dumps(sorted(horse_ids)), *key)):
             prior_pairs.update((('driver', driver, horse), ('trainer', trainer, horse)))
@@ -124,10 +124,13 @@ def refresh(db, fields=None):
     if fields is not None and not fields:
         return
     membership = entry_filter(db)
-    known = "result_known(absent,placing,json_extract(data,'$.disqualifiedCode'))"
+    compact = packing.enabled(db)
+    dq = 'dq' if compact else "json_extract(data,'$.disqualifiedCode')"
+    known = f"result_known(absent,placing,{dq})"
     for column, role in enumerate(('horse', 'driver', 'trainer')):
-        identity = 'horse_id' if role == 'horse' else f"CAST(json_extract(data,'$.{role}Id') AS TEXT)"
+        identity = packing.identity(db, role)
         index = 'entries_horse' if role == 'horse' else f'entries_{role}_names'
+        index_hint = '' if compact else 'INDEXED BY ' + index
         args = {'role': role}
         where = f"{membership} AND {identity} NOT IN ('','0')" if role != 'horse' else membership
         if fields is not None:
@@ -138,18 +141,19 @@ def refresh(db, fields=None):
             subset = " IN (SELECT value FROM json_each(:ids))"
             db.execute("DELETE FROM directory_activity WHERE role=:role AND id" + subset, args)
             where += f" AND {identity}" + subset
-        name = 'NULL' if role == 'horse' else f"""latest_name(trim(coalesce(json_extract(data,'$.{role}Name'),'')),
+        label = f"{role}_label" if compact else f"json_extract(data,'$.{role}Name')"
+        name = 'NULL' if role == 'horse' else f"""latest_name(trim(coalesce({label},'')),
                     fetched_at,date,track,race_number,program_number)"""
         horses = 'NULL' if role == 'horse' else 'count(DISTINCT horse_id)'
-        source_name = 'NULL' if role == 'horse' else f"""latest_name(json_extract(data,'$.{role}Name'),
+        source_name = 'NULL' if role == 'horse' else f"""latest_name({label},
                     fetched_at,date,track,race_number,program_number)"""
         db.execute(f"""INSERT INTO directory_activity(role,id,name,entries,horses,fetched_at,last_entry,
                     last_result,open_dates,results,wins,source_name,stats_at)
             SELECT :role,{identity},{name},count(*),{horses},max(fetched_at),max(date),
                    max(date) FILTER (WHERE {known}), json_group_array(DISTINCT date) FILTER (WHERE NOT {known}),
-                   sum({known}),sum(result_win(absent,placing,json_extract(data,'$.disqualifiedCode'))),
+                   sum({known}),sum(result_win(absent,placing,{dq})),
                    {source_name},max(fetched_at)
-            FROM entries INDEXED BY {index} WHERE {where} GROUP BY {identity}""", args)
+            FROM entries {index_hint} WHERE {where} GROUP BY {identity}""", args)
 
 
 def reconcile_day(db, day):

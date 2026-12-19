@@ -25,6 +25,9 @@ For VM hosting, see the [Docker Compose deployment guide](docs/deployment.md).
 The web and collector share a small image and a persistent SQLite volume.
 Fresh forecasts use an optional CPU inference image.
 
+[Compact storage](docs/compact-storage.md) is opt-in. The offline converter
+verifies a new archive and prediction pair and keeps the original files intact.
+
 ```powershell
 python -m hippos_analyst seed --from 2025-10-22 --to 2025-10-22
 python -m hippos_analyst run --max-requests 3

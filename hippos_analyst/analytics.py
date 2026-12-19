@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from . import api, browse
+from . import api, browse, packing
 
 
 ROLES = ('horse', 'trainer', 'driver')
@@ -14,17 +14,43 @@ def records(archive, today, period, role):
     end = date.fromisoformat(today)
     start = {'all': date.min, 'year': end.replace(month=1, day=1),
              'month': date.fromordinal(max(1,end.toordinal()-29))}[period].isoformat()
+    cache = archive.browse_cache
+    if cache is not None:
+        token = (archive.db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0],
+                 archive.db.total_changes, start, today)
+        cached = cache.get(('leaders', role))
+        if cached and cached[0] == token:
+            return cached[1]
+    if packing.enabled(archive.db):
+        # Aggregate compact integer keys before resolving names, keeping dates in order.
+        rows = archive.db.execute("""WITH totals AS (
+            SELECT subject,label,max(CASE WHEN label IS NOT NULL THEN day END),
+                   sum(starts) AS starts,sum(wins) AS wins,sum(podiums) AS podiums,sum(money) AS money
+            FROM scores WHERE role=? AND day BETWEEN ? AND ? GROUP BY subject)
+            SELECT a.identity AS id,coalesce(h.name,l.identity,'') AS name,starts,wins,podiums,money,
+                   cast(wins AS REAL)/starts AS rate FROM totals t
+            JOIN actors a ON a.id=t.subject LEFT JOIN actors l ON l.id=t.label
+            LEFT JOIN horses h ON ?='horse' AND h.id=a.identity""",
+            (packing.ROLES.index(role), int(start.replace('-', '')), int(today.replace('-', '')), role))
+    else:
+        rows = legacy_totals(archive.db, role, start, today)
+    coverage = archive.db.execute("""SELECT count(*) AS races,min(date) AS first,max(date) AS last
+        FROM report_fields WHERE competitive=1 AND date BETWEEN ? AND ?""", (start,today)).fetchone()
+    result = [dict(row) for row in rows], dict(coverage)
+    if cache is not None:
+        cache['leaders', role] = token, result
+    return result
+
+
+def legacy_totals(db, role, start, today):
     # SQLite selects the bare name from the unique latest day with a name.
-    rows = archive.db.execute("""WITH totals AS (
+    return db.execute("""WITH totals AS (
         SELECT id,name,max(CASE WHEN name IS NOT NULL THEN date END) AS named_date,
                sum(starts) AS starts,sum(wins) AS wins,sum(podiums) AS podiums,sum(money) AS money
         FROM leaderboard_days WHERE role=:role AND date BETWEEN :start AND :end GROUP BY id)
         SELECT t.id,coalesce(h.name,t.name,'') AS name,starts,wins,podiums,money,
                cast(wins AS REAL)/starts AS rate FROM totals t
         LEFT JOIN horses h ON :role='horse' AND h.id=t.id""", {'role':role,'start':start,'end':today})
-    coverage = archive.db.execute("""SELECT count(*) AS races,min(date) AS first,max(date) AS last
-        FROM report_fields WHERE competitive=1 AND date BETWEEN ? AND ?""", (start,today)).fetchone()
-    return [dict(row) for row in rows], dict(coverage)
 
 
 def leaderboard(archive, params):

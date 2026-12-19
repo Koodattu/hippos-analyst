@@ -26,6 +26,7 @@ services:
       - "127.0.0.1:${HIPPOS_PORT:-8765}:8765"
     environment:
       HIPPOS_TRUSTED_HOSTS: ${HIPPOS_TRUSTED_HOSTS:-}
+      HIPPOS_REQUIRE_ARCHIVE: ${HIPPOS_ARCHIVE_VOLUME:+1}
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=3).close()"]
       interval: 30s
@@ -80,3 +81,5 @@ services:
 
 volumes:
   archive:
+    name: ${HIPPOS_ARCHIVE_VOLUME:-${COMPOSE_PROJECT_NAME}_archive}
+    external: ${HIPPOS_ARCHIVE_EXTERNAL:-false}

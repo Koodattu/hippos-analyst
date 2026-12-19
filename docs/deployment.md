@@ -1,5 +1,13 @@
 # VM deployment
 
+For version 2 storage, use the [compact cutover and recovery procedure](compact-cutover.md).
+It includes a verified restore, persistent volume selection and rollback after new writes.
+Leave `HIPPOS_ARCHIVE_VOLUME` and `HIPPOS_ARCHIVE_EXTERNAL` unset for the default
+project volume. To select a verified, pre-existing named volume, set its name
+and `HIPPOS_ARCHIVE_EXTERNAL=true` together in the private checkout environment.
+The base file applies that selection to all four services. Web requires both
+database files on a selected volume before initialization.
+
 Run the web service on one Linux VM with Docker Engine and Compose v2.
 It serves the Finnish UI, JSON API and media from the same origin. Gunicorn uses
 one process for handling requests and two threads. The collector is independent.

@@ -6,7 +6,7 @@ import sqlite3
 from collections import Counter
 from contextlib import closing
 
-from . import prediction_features as features, prediction_store, predictions, race_results
+from . import packing, prediction_features as features, prediction_store, predictions, race_results
 
 
 def fitting_cutoff(report):
@@ -70,18 +70,23 @@ def matched_fields(db, saved, start, end, excluded):
         JOIN report_fields f ON f.date=json_extract(k.value,'$[0]') AND f.track=json_extract(k.value,'$[1]')
             AND f.number=json_extract(k.value,'$[2]')
         JOIN races r USING(date,track,number) WHERE f.exclusion IS NULL""", (json.dumps(list(saved)),))
+    compact = packing.enabled(db)
     for day,track,number,data in matches:
         key = (day,track,number)
         race = json.loads(data)
-        entries = [json.loads(row[0]) for row in db.execute("""SELECT data FROM entries
-            WHERE date=? AND track=? AND race_number=? ORDER BY CAST(program_number AS INTEGER)""", key)]
+        if compact:
+            # One field decode avoids a view lookup and serialization per runner.
+            entries = sorted(packing.current_field(db, key), key=lambda e: int(e['programNumber']))
+        else:
+            entries = [json.loads(row[0]) for row in db.execute("""SELECT data FROM entries
+                WHERE date=? AND track=? AND race_number=? ORDER BY CAST(program_number AS INTEGER)""", key)]
         excluded['no_prediction'] -= 1
         yield {'key':key,'race':race,'entries':entries,'signature':features.signature(race,entries)}
     if not excluded['no_prediction']:
         excluded.pop('no_prediction',None)
 
 
-def evaluate(archive_db, start, end, mode='backtest', offset=0):
+def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None):
     if mode not in ('backtest','forecast') or not 0 <= offset <= 10_000_000 or start>end:
         raise ValueError('Invalid prediction evaluation filter')
     filename = archive_db.execute('PRAGMA database_list').fetchone()[2]
@@ -90,12 +95,23 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0):
             'model_id':None, 'fit_cutoff':None, 'summary':{}, 'excluded':{}}
     if path is None or not path.exists():
         return result
-    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as db:
+    with closing(packing.readonly(path)) as db:
         db.row_factory=sqlite3.Row
         db.execute('BEGIN')
         model=db.execute('SELECT id,report FROM models ORDER BY created_at DESC LIMIT 1').fetchone()
         if model is None:
             return result
+        if cache is not None and packing.enabled(db):
+            # Both watermarks are read in the transactions that supply the rows.
+            # Forecast freshness checks do not change historical scoring.
+            token = (start, end, model['id'], model['report'],
+                     db.execute('SELECT max(id) FROM prediction_rows').fetchone()[0],
+                     archive_db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0])
+            cached = cache.get(('results', mode))
+            if cached and cached[0] == token:
+                return result_page(cached[1], cached[2], offset)
+        else:
+            cache = None
         report=json.loads(model['report'])
         result.update(model_id=model['id'],fit_cutoff=fitting_cutoff(report))
         saved={}
@@ -124,6 +140,12 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0):
              'market_hit_rate':sum(r['market_credit'] for r in market_rows)/len(market_rows) if market_rows else None,
              'market_log_loss':sum(r['market_log_loss'] for r in market_rows)/len(market_rows) if market_rows else None,
              'model_market_log_loss':sum(r['log_loss'] for r in market_rows)/len(market_rows) if market_rows else None}
+    result.update(total=len(rows), summary=summary, excluded=dict(excluded))
+    if cache is not None and len(rows) <= 1500:
+        cache['results', mode] = token, result, rows
+    return result_page(result, rows, offset)
+
+
+def result_page(result, rows, offset):
     offset=min(offset,max(0,(len(rows)-1)//30*30))
-    return {**result,'rows':rows[offset:offset+30], 'total':len(rows),'offset':offset,
-            'summary':summary, 'excluded':dict(excluded)}
+    return {**result,'rows':rows[offset:offset+30], 'offset':offset}

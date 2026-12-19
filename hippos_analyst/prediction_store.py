@@ -6,6 +6,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
+from . import packing
 from .prediction_features import signature, supported, scheduled_at, result_reason, discipline
 
 
@@ -13,9 +14,36 @@ def path_for(database):
     return Path(database).with_suffix('.predictions.sqlite3')
 
 
+def check_pair(database):
+    database = Path(database)
+    if not database.exists():
+        return
+    with closing(packing.readonly(database)) as archive:
+        if archive.execute('PRAGMA user_version').fetchone()[0] not in (1, 2):
+            raise ValueError('Unsupported archive version')
+        generation = packing.pair_id(archive)
+    sibling = path_for(database)
+    other = None
+    if sibling.exists():
+        with closing(packing.readonly(sibling)) as db:
+            if db.execute('PRAGMA user_version').fetchone()[0] not in (0, 2):
+                raise ValueError('Unsupported prediction version')
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='models'").fetchone():
+                raise ValueError('Invalid prediction database')
+            other = packing.pair_id(db)
+    if generation != other:
+        raise ValueError('Missing or mismatched compact database pair')
+
+
 def connect(database):
+    # Offline scoring can initialize its output before the archive is populated.
+    if Path(database).exists() and Path(database).stat().st_size:
+        check_pair(database)
     db = sqlite3.connect(path_for(database), timeout=10)
     db.execute('PRAGMA journal_mode=WAL')
+    if packing.enabled(db):
+        db.execute('PRAGMA foreign_keys=ON')
+        return packing.register(db)
     db.executescript('''
         CREATE TABLE IF NOT EXISTS models(id TEXT PRIMARY KEY,created_at REAL NOT NULL,
             artifact TEXT NOT NULL,report TEXT NOT NULL);
@@ -66,10 +94,13 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
                     source_request=excluded.source_request""", (last_id,now,group['field_at'],source_request))
                 return
             db.execute('DELETE FROM forecast_checks WHERE prediction_id=?', (last_id,))
-    db.execute('''INSERT OR IGNORE INTO predictions(model_id,date,track,number,mode,signature,
-        source_request,created_at,body) VALUES(?,?,?,?,?,?,?,?,?)''',
-        (model_id, *group['key'], mode, group['signature'], source_request, now,
-         json.dumps(body, allow_nan=False)))
+    row = (None, model_id, *group['key'], mode, group['signature'], source_request, now,
+           json.dumps(body, allow_nan=False))
+    if packing.enabled(db):
+        packing.insert_prediction(db, row)
+        packing.compact_recent(db, predictions=True)
+    else:
+        db.execute('INSERT OR IGNORE INTO predictions VALUES(?,?,?,?,?,?,?,?,?,?)', row)
 
 
 def read_race(archive_db, race, entries, now=None):
@@ -83,7 +114,7 @@ def read_race(archive_db, race, entries, now=None):
         return {'status': 'unavailable'}
     now = time.time() if now is None else now
     try:
-        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True)) as db:
+        with closing(packing.readonly(path)) as db:
             db.execute('BEGIN')
             lookup = '''SELECT p.signature,p.body,m.report,p.id FROM predictions p
                 LEFT JOIN models m ON m.id=p.model_id

@@ -15,7 +15,7 @@ from urllib.parse import parse_qs
 
 from . import analytics, api, toto, browse, tracks, photos, prediction_store, prediction_results, race_results
 from .person_names import PersonNames, ScopedNames
-from . import directory_index
+from . import directory_index, packing
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
@@ -296,12 +296,13 @@ class Archive:
         # The legacy route trims the source label before resolving the display name.
         person['source_name'] = (person['source_name'] or '').strip(' ')
         person['name'] = names.resolve(person_id,person['source_name'])
+        identity = packing.identity(self.db, role, 'e.')
         source = f"""WITH source AS (
             SELECT e.*, result_known(e.absent,e.placing,json_extract(e.data,'$.disqualifiedCode')) AS result_known,
                 result_win(e.absent,e.placing,json_extract(e.data,'$.disqualifiedCode')) AS result_win,
-                CAST(json_extract(e.data,'$.{role}Id') AS TEXT) AS person_id,
+                {identity} AS person_id,
                 trim(coalesce(json_extract(e.data,'$.{role}Name'),'')) AS source_name,
-                person_name(CAST(json_extract(e.data,'$.{role}Id') AS TEXT),
+                person_name({identity},
                     trim(coalesce(json_extract(e.data,'$.{role}Name'),''))) AS person_name
             FROM entries e WHERE {self.entry_filter()} AND person_id NOT IN ('','0')),
             person_entries AS (SELECT *,
@@ -320,7 +321,7 @@ class Archive:
             (*args, int(period == 'upcoming'), today if period == 'upcoming' else '', offset))
         starts = []
         for row in rows:
-            item = dict(row)
+            item = packing.public_entry(dict(row))
             item['data'] = names.entry(json.loads(item['data']))
             item['meeting_data'] = json.loads(item['meeting_data'])
             starts.append(item)
@@ -350,11 +351,18 @@ class Archive:
         if after:
             query += ' AND e.date>=?'
             params.append(after)
+        indexed = packing.enabled(self.db)
+        if indexed:
+            # The hidden-race index is refreshed in the observation transaction.
+            query += ' AND ' + self.entry_filter()
         query += ' ORDER BY e.date DESC,CAST(e.race_number AS INTEGER) DESC,e.track'
+        if indexed and limit:
+            query += ' LIMIT ?'
+            params.append(limit)
         for entry in self.db.execute(query, params):
-            if not self.visible_race(entry["date"], entry["track"], entry["race_number"]):
+            if not indexed and not self.visible_race(entry["date"], entry["track"], entry["race_number"]):
                 continue
-            item = dict(entry)
+            item = packing.public_entry(dict(entry))
             item["data"] = self.person_names(scoped=True).entry(json.loads(item["data"]))
             item["meeting_data"] = json.loads(item["meeting_data"])
             starts.append(item)
@@ -377,7 +385,8 @@ def endpoint(archive, path, params):
         return analytics.leaderboard(archive, flat)
     if path == '/api/predictions/results':
         return prediction_results.evaluate(archive.db, api.iso_date(required(params,'from')),
-            api.iso_date(required(params,'to')), flat.get('mode','backtest'),int(flat.get('offset','0')))
+            api.iso_date(required(params,'to')), flat.get('mode','backtest'),int(flat.get('offset','0')),
+            cache=getattr(archive, 'browse_cache', None))
     if path in ('/api/tracks', '/api/track'):
         required(params, 'today')
         if path == '/api/track':
@@ -438,7 +447,7 @@ def endpoint(archive, path, params):
 
 
 def application(db_path, trusted_hosts=()):
-    db_uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    db_path = Path(db_path).resolve()
     hosts = {"localhost", "127.0.0.1", *(h.strip().lower() for h in trusted_hosts if h.strip())}
     browse_cache = {}
 
@@ -450,7 +459,7 @@ def application(db_path, trusted_hosts=()):
             return 404, b'Not found', 'text/plain'
         media = path.startswith('/media/')
         try:
-            with closing(sqlite3.connect(db_uri, uri=True, timeout=10)) as db:
+            with closing(packing.readonly(db_path)) as db:
                 db.row_factory = sqlite3.Row
                 if path == '/healthz':
                     if db.execute('SELECT 1 FROM control WHERE id=1').fetchone():
@@ -506,6 +515,10 @@ def deployment_app():
     from . import store
     path = os.environ.get('HIPPOS_DB', '/data/hippos.sqlite3')
     # Gunicorn preload initializes or upgrades the archive before accepting traffic.
+    if os.environ.get('HIPPOS_REQUIRE_ARCHIVE') == '1':
+        if not Path(path).is_file() or not prediction_store.path_for(path).is_file():
+            raise ValueError('Selected volume is missing the archive or predictions')
+    prediction_store.check_pair(path)
     store.connect(path).close()
     return application(path, os.environ.get('HIPPOS_TRUSTED_HOSTS', '').split(','))
 
