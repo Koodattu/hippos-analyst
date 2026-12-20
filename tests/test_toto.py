@@ -56,6 +56,128 @@ class TotoTests(unittest.TestCase):
         with self.db:
             return toto.seed(self.db,DAY,'H',['1'],**kwargs)
 
+    def prepare_live(self):
+        from zoneinfo import ZoneInfo
+        planned = datetime.fromtimestamp(self.start,ZoneInfo('Europe/Helsinki')).strftime('%H:%M:%S')
+        self.payloads[api.races_path(DAY,'H')] = [
+            {'race':dict(fixtures.RACES[0]['race'],status='0',startType='TOTO',plannedTime=planned)}]
+        self.payloads[api.runners_path(DAY,'H','1')] = [dict(fixtures.RUNNERS[0],placing='0',distance='2100')]
+        self.seed(refresh=True)
+        self.assertEqual(self.run_worker(),'idle')
+        self.calls.clear()
+
+    def auto_pass(self):
+        from hippos_analyst import maintenance
+        def fetch(key):
+            if key.startswith('toto:'):
+                self.calls.append((key,self.clock()))
+                return response(self.toto_payloads[toto.endpoint(key)])
+            return response([])
+        # Isolate scheduling from unrelated historical work.
+        with patch.object(maintenance,'prepare',return_value={'history':{}}):
+            return maintenance.run(self.db,DAY,auto_toto=True,daily_budget=10000,delay=1,pace_budget=True,
+                clock=self.clock,sleep=self.clock.sleep,fetch=fetch,emit=lambda _:None)
+
+    def test_auto_toto_paced_shared_worker_private_and_two_windows(self):
+        from hippos_analyst import compact
+        self.prepare_live()
+        self.db.close()
+        self.path = compact.migrate(self.path,self.path.parent/'packed',pack=True)
+        self.db = store.connect(self.path)
+        with self.db:
+            self.db.executemany("INSERT INTO requests(path,started_at) VALUES('hippos',?)",[(self.clock()-120,)]*300)
+        for _ in range(5):
+            self.auto_pass()
+            self.clock.now+=60
+        self.assertEqual(len(self.calls),5)
+        self.assertEqual(self.collect(daily_budget=200),'idle')
+        self.assertIsNone(Archive(self.db).race(DAY,'H','1')['toto'])
+        for lead in (1800,1200,900):
+            self.clock.now=self.start-lead
+            self.odds['updated']=int(self.clock()*1000)
+            self.auto_pass()
+            self.auto_pass()
+        info=toto.coverage(self.db)
+        self.assertEqual((info['observations'],info['early_races'],info['pending']),(2,1,0))
+        self.assertEqual(len(self.calls),8)
+        self.assertTrue(all(b[1]-a[1]>=60 for a,b in zip(self.calls,self.calls[1:])))
+        self.assertAlmostEqual(self.start-self.calls[-1][1],900,delta=10)
+        self.assertIsNone(Archive(self.db).race(DAY,'H','1')['toto'])
+
+    def test_auto_toto_identity_change_stops_before_quote_and_ignores_empty_prices(self):
+        self.prepare_live()
+        self.odds['odds'][0]['probable']=0
+        for _ in range(5):
+            self.auto_pass()
+            self.clock.now+=61
+        self.assertEqual(toto.coverage(self.db)['early_races'],0)
+        self.assertEqual(toto.coverage(self.db)['observations'],1)
+        for lead in (1800,1200):
+            self.clock.now=self.start-lead
+            self.auto_pass()
+        with self.db:
+            self.db.execute("INSERT INTO horses VALUES('123','Other',NULL,NULL,0)")
+            self.db.execute("UPDATE entries SET horse_id='123'")
+        self.clock.now=self.start-900
+        self.auto_pass()
+        self.assertEqual(len(self.calls),7)
+        self.assertEqual(toto.coverage(self.db)['observations'],1)
+
+    def test_auto_toto_persists_provider_spacing_and_budget_without_stalling_hippos(self):
+        self.prepare_live()
+        with self.db:
+            self.db.execute("INSERT INTO requests(path,started_at) VALUES('toto-research:/old',?)",(self.clock()-30,))
+        self.auto_pass()
+        self.assertFalse(self.calls)
+        self.clock.now+=61
+        with self.db:
+            self.db.executemany("INSERT INTO requests(path,started_at) VALUES('toto:/attempt',?)",
+                                [(self.clock()-61,)]*39)
+            store.enqueue(self.db,api.calendar_path('2025-01-01'),'calendar',{'date':'2025-01-01'})
+        self.assertEqual(self.auto_pass(),'limit')
+        self.assertEqual(self.calls,[])
+        self.assertEqual(self.db.execute("SELECT outcome FROM requests ORDER BY id DESC LIMIT 1").fetchone()[0],'ok')
+
+    def test_auto_toto_expired_work_never_fetches_odds(self):
+        self.prepare_live()
+        self.clock.now=self.start-1800
+        for lead in (1800,1700,1600,1200):
+            self.clock.now=self.start-lead
+            self.auto_pass()
+        self.assertEqual(len(self.calls),4)
+        self.clock.now=self.start-299
+        self.auto_pass()
+        self.assertEqual(len(self.calls),4)
+        self.assertEqual(toto.coverage(self.db)['pending'],0)
+        self.assertEqual(toto.coverage(self.db)['observations'],0)
+
+    def test_auto_toto_cancellation_or_closed_pool_stops_before_quote(self):
+        self.prepare_live()
+        self.pools['collection'][0]['poolStatus']='FINAL'
+        for _ in range(5):
+            self.auto_pass()
+            self.clock.now+=61
+        self.assertEqual(len(self.calls),4)
+        with self.db:
+            self.db.execute("UPDATE meetings SET canceled=1")
+        self.clock.now=self.start-1800
+        self.auto_pass()
+        self.assertEqual(len(self.calls),4)
+        self.assertEqual(toto.coverage(self.db)['pending'],0)
+
+    def test_auto_toto_refusal_preserves_global_pause_across_passes(self):
+        self.prepare_live()
+        from hippos_analyst import maintenance
+        with patch.object(maintenance,'prepare',return_value={'history':{}}):
+            result = maintenance.run(self.db,DAY,auto_toto=True,daily_budget=10000,delay=1,
+                clock=self.clock,sleep=self.clock.sleep,fetch=lambda _:api.Response(429,headers={'retry-after':'90'}),
+                emit=lambda _:None)
+        self.assertEqual(result,'paused')
+        self.clock.now+=120
+        self.assertEqual(self.auto_pass(),'paused')
+        self.assertEqual(self.run_worker(),'paused')
+        self.assertFalse(self.calls)
+
     def test_toto_end_to_end_separate_provenance_and_bounded_samples(self):
         self.seed_toto(interval=900)
         self.assertEqual(self.collect(),'idle')

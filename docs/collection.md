@@ -4,11 +4,13 @@ Run commands from the repository root with Python 3.11+. No installation needed.
 `--db` is a global option and must appear before the subcommand. The default is
 `data/hippos.sqlite3`, excluded from Git.
 
-The current [backfill policy](backfill.md) uses a standalone continuous worker,
-15-second spacing and 2,000 attempts per UTC day (requested on 10 November 2026). The CLI defaults
+The deployed [backfill policy](backfill.md) uses a single continuous worker
+paced across 10,000 attempts per UTC day (8.64 seconds per slot). The CLI defaults
 below remain available; historical run notes describe their settings at that time.
 
-Optional [Veikkaus Toto enrichment](toto.md) uses `seed-toto` and `run-toto`.
+The deployed collector reserves up to 40 of its existing daily slots for
+[private pre-race Toto snapshots](toto.md). The optional manual pilot uses
+`seed-toto` and `run-toto`.
 It shares the same lock, request ledger and global stops, with a 60-second minimum
 and 40-request Toto daily cap within the combined 200-request operating budget.
 The regular `run` command continues to process only Hippos jobs.
@@ -263,8 +265,8 @@ Pass the current **Europe/Helsinki** date; the example date is not a permanent
 schedule argument. The command holds the existing worker lock through planning
 and all three collection phases. It has no background subprocesses and does not
 clear pauses, reset budgets or retry failed jobs. The bounded CLI defaults to 30-second
-spacing and 200 combined attempts per UTC day. The continuous worker now uses
-the owner-approved 15-second spacing and 2,000-attempt daily cap. Failed jobs
+spacing and 200 combined attempts per UTC day. The deployed continuous worker
+shares its paced slots with automatic pre-race work. Failed jobs
 block both providers and maintenance except for isolated race failures.
 
 Each wake-up permits at most 20 refresh, 10 profile and 10 historical requests.

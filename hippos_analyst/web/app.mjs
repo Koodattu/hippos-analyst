@@ -163,7 +163,10 @@ async function coverageView(params) {
     const period = data.years.length ? dateText(data.years.at(-1).first)+'–'+dateText(data.years[0].last) : t.noCoverage;
     return `${header(t.coverageTitle,period,'',freshness(data.updated))}
       ${coverageReport(data,overview.tracks,dateText)}
-      ${overview.toto?.targets ? `<details class="toto-coverage"><summary>${e(t.totoTitle)}</summary><p>${e(t.totoCount(overview.toto.matched, overview.toto.observations))} · ${e(t.queue(overview.toto.pending))}</p>${overview.toto.unmatched ? `<p>${e(t.totoUnmatched)}: ${overview.toto.unmatched}</p>` : ''}${freshness(overview.toto.last_fetched_at)}</details>` : ''}`;
+      ${overview.toto?.targets ? `<details class="toto-coverage"><summary>${e(t.totoTitle)} · ${e(t.earlyOdds(overview.toto.early_races))}</summary>
+        <p>${e(t.totoCount(overview.toto.matched, overview.toto.observations))} · ${e(t.queue(overview.toto.pending))}</p>
+        <p>${e(t.earlyOddsHint)}</p>
+        ${overview.toto.unmatched ? `<p>${e(t.totoUnmatched)}: ${overview.toto.unmatched}</p>` : ''}${freshness(overview.toto.last_fetched_at)}</details>` : ''}`;
   }
   const data = await api('coverage', {offset:params.offset});
   return `${header(t.dayDetails,'','',link('coverage',{},e(t.toSummary),'button'))}

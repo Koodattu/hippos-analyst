@@ -56,7 +56,8 @@ node --test tests/ui.test.mjs tests/photos.test.mjs
 ```
 
 Node.js is only needed to run the frontend logic tests. See [UI and verification](docs/ui.md).
-[Veikkaus Toto enrichment](docs/toto.md) is available for explicitly selected races.
+[Veikkaus Toto collection](docs/toto.md) includes bounded automatic pre-race
+observations for authorized private research and a separate manual pilot.
 [Track profiles](docs/tracks.md) include a Finland map and photo cards, venue facts,
 credited local photographs and links to collected meetings and races.
 Experimental [CatBoost win predictions](docs/predictions.md) include a sortable

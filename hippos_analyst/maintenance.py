@@ -6,7 +6,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import api, collector, directory_index, store
+from . import api, collector, directory_index, store, toto
 from .prediction_features import scheduled_at
 
 PROFILE_ROOTS_PER_DAY = 100
@@ -127,7 +127,7 @@ def prepare(db, today, now, *, paced_budget=None):
 
 
 def run(db, today, *, max_requests=40, delay=30, daily_budget=200, pace_budget=False,
-        clock=time.time, sleep=time.sleep, fetch=None, emit=print):
+        clock=time.time, sleep=time.sleep, fetch=None, emit=print, auto_toto=False):
     """Caller holds worker_lock throughout all phases. No background child worker."""
     if not 4 <= max_requests <= 40:
         raise ValueError('Maintenance permits 4–40 requests per wake-up')
@@ -148,6 +148,8 @@ def run(db, today, *, max_requests=40, delay=30, daily_budget=200, pace_budget=F
     with db:
         collector.isolate_runner_failures(db, emit)
         plan = prepare(db,today,now,paced_budget=daily_budget if pace_budget else None)
+        if auto_toto and plan['history'].get('reason') != 'twelve_empty_months':
+            plan['toto_cards'] = toto.plan(db,today,now)
     with db:
         directory_index.backfill_activity(db)
     emit(json.dumps(plan))
@@ -162,7 +164,7 @@ def run(db, today, *, max_requests=40, delay=30, daily_budget=200, pace_budget=F
     for queue, limit in [('refresh',refresh),('profiles',profiles),('history',max_requests-refresh-profiles)]:
         emit(f'Processing {queue}: at most {limit} requests')
         result = collector.run(db,queue=queue,max_requests=limit,delay=delay,daily_budget=daily_budget,
-                               clock=clock,sleep=sleep,fetch=fetch,emit=emit,pace_budget=pace_budget)
+                               clock=clock,sleep=sleep,fetch=fetch,emit=emit,pace_budget=pace_budget,auto_toto=auto_toto)
         if result not in ('idle','limit'):
             return result
     return 'limit'

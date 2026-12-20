@@ -95,7 +95,7 @@ def healthy_runner_peers(db, path):
 
 def run(db, *, max_requests=25, delay=15, daily_budget=500,
         fetch=None, clock=time.time, sleep=time.sleep, emit=print, provider='hippos', queue='all',
-        pace_budget=False):
+        pace_budget=False, auto_toto=False):
     if provider not in ('hippos', 'toto'):
         raise ValueError('Unknown collection provider')
     if queue not in ('all','refresh','profiles','history') or (provider=='toto' and queue!='all'):
@@ -104,7 +104,10 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
                     'profiles':"kind IN ('profile','horse_photo')", 'history':"kind IN ('calendar','races','runners') AND json_extract(context,'$.refresh_after') IS NULL"}[queue]
     if provider == 'toto' and (delay < toto.MIN_DELAY or daily_budget > 200 or max_requests > 20):
         raise ValueError('Toto requires at least 60-second spacing, at most 20 requests/run and 200 combined requests/day')
-    fetch = fetch or (toto.fetch if provider == 'toto' else api.fetch)
+    if provider == 'toto':
+        queue_filter = "json_extract(context,'$.automatic') IS NOT 1"
+    if auto_toto and (provider!='hippos' or queue=='all' or max_requests>20):
+        raise ValueError('Automatic Toto requests require bounded maintenance queues')
     if not 1 <= max_requests <= 500 or not 1 <= daily_budget <= 10000 or not MIN_HIPPOS_DELAY <= delay <= 3600:
         raise ValueError(f"Use 1–500 requests/run, a 1–10000 daily budget and a {MIN_HIPPOS_DELAY}–3600 second delay")
     completed = 0
@@ -124,7 +127,12 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
             with db:
                 isolate_runner_failures(db, emit)
         # After cooldown, give another due path a turn before repeating a 500.
-        job = db.execute("SELECT * FROM jobs WHERE status='pending' AND next_attempt<=? "
+        private_job = None
+        if auto_toto:
+            with db:
+                private_job = toto.due(db,now)
+        use_toto = private_job is not None or provider == 'toto'
+        job = private_job or db.execute("SELECT * FROM jobs WHERE status='pending' AND next_attempt<=? "
                          "AND (path LIKE 'toto:%')=? AND (" + queue_filter + ") "
                          "ORDER BY CASE WHEN ? AND kind='runners' AND last_error='HTTP 500' THEN 1 ELSE 0 END,"
                          "priority,date(json_extract(context,'$.date')) DESC,path LIMIT 1",
@@ -158,7 +166,10 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
             if used >= daily_budget:
                 emit(f"UTC daily budget reached ({used}/{daily_budget}); no request sent.")
                 return "budget"
-            if provider == 'toto':
+            if private_job is not None and not toto.in_window(db,json.loads(job['context']),now):
+                toto.expire(db,job)
+                continue
+            if use_toto:
                 provider_used = db.execute("SELECT count(*) FROM requests WHERE started_at>=? AND path LIKE 'toto%'", (midnight,)).fetchone()[0]
                 if provider_used >= toto.DAILY_BUDGET:
                     emit(f'Toto daily budget reached ({provider_used}/{toto.DAILY_BUDGET}); no request sent.')
@@ -170,11 +181,12 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
             db.execute("UPDATE control SET last_request_at=? WHERE id=1", (now,))
         emit(f"GET {job['path']} ({used + 1}/{daily_budget} today)")
         try:
-            response = fetch(job["path"])
+            request = fetch or (toto.fetch if use_toto else api.fetch)
+            response = request(job["path"])
             with db:
                 db.execute("UPDATE requests SET status=?,finished_at=? WHERE id=?", (response.status, clock(), request_id))
             if response.status == 200:
-                normalize = toto.normalize if provider == 'toto' else api.normalize
+                normalize = toto.normalize if use_toto else api.normalize
                 if job['kind'] == 'horse_photo':
                     from . import photos
                     payload = None
@@ -183,7 +195,7 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
                     payload = response.json()
                     records = normalize(job["kind"], payload, json.loads(job["context"]))
                 with db:
-                    if provider == 'hippos' and payload is not None:
+                    if not use_toto and payload is not None:
                         # Audit names, never unreviewed values (e.g. contact/free text).
                         for name, retained in api.source_field_inventory(job['kind'],payload).items():
                             db.execute('''INSERT INTO source_fields VALUES(?,?,?,?,?)

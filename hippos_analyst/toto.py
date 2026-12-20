@@ -5,10 +5,11 @@ import re
 import socket
 import time
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, build_opener
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+from zoneinfo import ZoneInfo
 
 from . import api
 
@@ -16,6 +17,7 @@ BASE_URL = 'https://www.veikkaus.fi/api/toto-info/v1'
 PREFIX = 'toto:'
 DAILY_BUDGET = 40
 MIN_DELAY = 60
+_cookies = HTTPCookieProcessor()
 
 
 def endpoint(key):
@@ -35,7 +37,7 @@ def fetch(key):
         'User-Agent': 'hippos-analyst/0.1 (private educational research; single worker)',
     })
     try:
-        with build_opener(api.NoRedirects()).open(request, timeout=30) as response:
+        with build_opener(api.NoRedirects(),_cookies).open(request, timeout=30) as response:
             body = response.read(api.MAX_RESPONSE_BYTES + 1)
             if len(body) > api.MAX_RESPONSE_BYTES:
                 raise api.SchemaError('Toto response exceeds the 8 MiB limit')
@@ -126,9 +128,10 @@ def normalize(kind, payload, context):
                            'horseName': text(r.get('horseName'), 'horse name'),
                            'distance': integer(r.get('distance'), 'runner distance', 100000),
                            'scratched': boolean(r.get('scratched'), 'scratch')}
-            for field in ('frontShoes', 'rearShoes', 'specialCart', 'driverStats'):
-                if r.get(field) is not None:
-                    record[field] = text(r[field], field)
+            if not context.get('automatic'):
+                for field in ('frontShoes', 'rearShoes', 'specialCart', 'driverStats'):
+                    if r.get(field) is not None:
+                        record[field] = text(r[field], field)
             result.append(record)
         unique(result, 'runnerId')
         return unique(result, 'startNumber')
@@ -167,10 +170,118 @@ def matched_runners(db, context, records):
     for r in records:
         entry = local[r['startNumber']]
         data = json.loads(entry['data'])
+        if context.get('automatic') and data.get('absent') != r['scratched']:
+            return None
         if normalized_name(data['horseName']) != normalized_name(r['horseName']) or str(data.get('distance')) != r['distance']:
             return None
         matched.append({**r, 'horse_id': entry['horse_id']})
     return matched
+
+
+def upcoming(db, first, last):
+    """Only listed, fresh Finnish betting fields without results, in start order."""
+    from .prediction_features import scheduled_at
+    for day,track,number,data,fetched in db.execute("""
+        SELECT r.date,r.track,r.number,r.data,f.fetched_at FROM report_fields f
+        JOIN races r USING(date,track,number) JOIN meetings m USING(date,track)
+        WHERE f.date BETWEEN ? AND ? AND f.has_results=0 AND m.canceled=0
+        AND f.exclusion IS NOT 'canceled_meeting'
+        ORDER BY r.date,json_extract(r.data,'$.plannedTime'),r.track,r.number""",(first,last)):
+        race = json.loads(data)
+        start = scheduled_at(race)
+        if (start and race.get('status')=='0' and race.get('startType') in ('TOTO','LOUNAS')
+                and race.get('finnishTrack') is not False and re.fullmatch('[1-9][0-9]?',number)):
+            yield day,track,number,start,fetched
+
+
+def plan(db, today, now):
+    """Discover today's cards and prepare tomorrow's after the evening meetings."""
+    from .store import enqueue as add
+    tomorrow = (date.fromisoformat(today)+timedelta(days=1)).isoformat()
+    end = tomorrow if datetime.fromtimestamp(now,ZoneInfo('Europe/Helsinki')).hour>=20 else today
+    meetings = {}
+    for day,track,number,start,fetched in upcoming(db,today,end):
+        if now+600 < start and now-86400 <= fetched <= now:
+            meetings.setdefault((day,track),{})[number] = start
+    count = 0
+    for (day,track),starts in meetings.items():
+        key = f'toto:/cards/date/{day}@{track}'
+        if db.execute('SELECT 1 FROM jobs WHERE path=?',(key,)).fetchone():
+            continue
+        # Reserve discovery and a full runner/pool/price chain for each race.
+        # Share the daily allowance across meetings, including one early check.
+        cards = sum(d==day for d,t in meetings)
+        limit = (DAILY_BUDGET//cards-2)//3
+        if limit < 1:
+            continue
+        numbers = list(starts)[:limit]
+        for number in numbers:
+            db.execute('INSERT OR IGNORE INTO toto_targets(date,track,number) VALUES(?,?,?)',(day,track,number))
+        c = dict(date=day,track=track,numbers=numbers,automatic=True,
+                 early=3*len(numbers)+5 <= DAILY_BUDGET//cards)
+        count += add(db,key,'toto_cards',c,80)
+    return count
+
+
+def current_starts(db, c, now):
+    return {n:start for _,track,n,start,fetched in upcoming(db,c['date'],c['date'])
+            if track==c['track'] and now-86400 <= fetched <= now}
+
+
+def in_window(db, c, now):
+    starts = current_starts(db,c,now)
+    if 'number' not in c:
+        return any(starts.get(n,0)>now+300 for n in c['numbers'])
+    start = starts.get(c['number'])
+    if not start or min(start,c['start']) <= now+300:
+        return False
+    if c['window']=='early' and min(start,c['start']) <= now+3600:
+        return False
+    if 'pool_id' in c:
+        row = target(db,c)
+        if row['match_status']!='matched' or row['pool_id']!=c['pool_id']:
+            return False
+        runners = json.loads(row['runners'])
+        if matched_runners(db,c,runners) != runners:
+            return False
+    return True
+
+
+def due(db, now):
+    """Choose one private job without making the Hippos queue wait for Toto."""
+    jobs = db.execute("""SELECT * FROM jobs WHERE status='pending' AND next_attempt<=?
+        AND path GLOB 'toto:*' AND json_extract(context,'$.automatic')=1
+        ORDER BY CASE kind WHEN 'toto_odds' THEN 0 WHEN 'toto_pools' THEN 1 ELSE 2 END,
+                 next_attempt,path""",(now,)).fetchall()
+    if not jobs:
+        return None
+    for job in jobs:
+        if not in_window(db,json.loads(job['context']),now):
+            expire(db,job)
+            continue
+        midnight = now - now%86400
+        used,last = db.execute("""SELECT count(*) FILTER(WHERE started_at>=?),max(started_at)
+            FROM requests WHERE started_at>=? AND path GLOB 'toto*'""",(midnight,min(midnight,now-MIN_DELAY))).fetchone()
+        if used < DAILY_BUDGET and (last is None or now-last >= MIN_DELAY):
+            return job
+        break
+    return None
+
+
+def expire(db, job):
+    db.execute("""UPDATE jobs SET status='done',last_error='Missed or withdrawn pre-race window'
+        WHERE path=? AND status='pending'""",(job['path'],))
+
+
+def private_runners(db, c, race, now):
+    start = min(race['startTime'],current_starts(db,c,now).get(c['number'],0))
+    if start <= now+300 or race['raceStatus'] != 'OPEN':
+        db.execute("UPDATE toto_targets SET note='not_open' WHERE race_id=?",(c['race_id'],))
+        return
+    path = f"/race/{c['race_id']}/runners"
+    if c['early'] and c['number']==c['numbers'][0] and start > now+3600:
+        enqueue(db,path+'@early','toto_runners',dict(c,window='early',start=start),now)
+    enqueue(db,path+'@late','toto_runners',dict(c,window='late',start=start),start-1800)
 
 
 def seed(db, day, track, numbers, samples=3, interval=1800):
@@ -234,20 +345,38 @@ def save_response(db, job, records, request_id, now):
             db.execute('UPDATE toto_targets SET card_id=?,race_id=?,scheduled_start=?,race_status=? WHERE date=? AND track=? AND number=?',
                        (c['card_id'],race['raceId'],race['startTime'],race['raceStatus'],c['date'],c['track'],number))
             rc = {**c,'number':number,'race_id':race['raceId']}
-            enqueue(db, f"/race/{race['raceId']}/runners", 'toto_runners', rc)
+            if c.get('automatic'):
+                private_runners(db,rc,race,now)
+            else:
+                enqueue(db, f"/race/{race['raceId']}/runners", 'toto_runners', rc)
     elif kind == 'toto_runners':
         matched = matched_runners(db,c,records)
+        if c.get('automatic') and matched:
+            previous = json.loads(target(db,c)['runners'] or '[]')
+            known = {r['startNumber']:r['horse_id'] for r in previous if 'horse_id' in r}
+            if known and known != {r['startNumber']:r['horse_id'] for r in matched}:
+                db.execute("UPDATE toto_targets SET match_status='unmatched',note='field_changed' WHERE race_id=?",
+                           (c['race_id'],))
+                return
         db.execute('UPDATE toto_targets SET runners=?,runners_at=?,match_status=?,note=? WHERE race_id=?',
                    (encode(matched or records),now,'matched' if matched else 'unmatched',None if matched else 'runners',c['race_id']))
         if matched:
-            enqueue(db, f"/race/{c['race_id']}/pools", 'toto_pools', c)
+            suffix = '@'+c['window'] if c.get('automatic') else ''
+            due_at = c['start']-1200 if c.get('window')=='late' else 0
+            enqueue(db, f"/race/{c['race_id']}/pools"+suffix, 'toto_pools', c, due_at)
     elif kind == 'toto_pools':
         if not records:
             db.execute("UPDATE toto_targets SET note='no_win_pool' WHERE race_id=?", (c['race_id'],))
             return
         pool = records[0]
+        if c.get('automatic') and pool['poolStatus'] not in ('OPEN','CONNECTED'):
+            db.execute("UPDATE toto_targets SET note='pool_not_open' WHERE race_id=?",(c['race_id'],))
+            return
         db.execute('UPDATE toto_targets SET pool_id=? WHERE race_id=?', (pool['poolId'],c['race_id']))
-        enqueue(db, f"/pool/{pool['poolId']}/odds@1", 'toto_odds', {**c,'pool_id':pool['poolId'],'pool_status':pool['poolStatus'],'sample':1})
+        suffix = c.get('window','1')
+        due_at = c['start']-900 if suffix=='late' else 0
+        enqueue(db, f"/pool/{pool['poolId']}/odds@{suffix}", 'toto_odds',
+                dict(c,pool_id=pool['poolId'],pool_status=pool['poolStatus'],sample=1),due_at)
     elif kind == 'toto_odds':
         save_odds(db, c, records, request_id, now)
 
@@ -297,6 +426,19 @@ def save_odds(db, c, records, request_id, now):
     if any(r['number'] not in by_number for r in observation['odds']):
         raise api.SchemaError('Toto odds refer to an unverified participant')
     odds = [{**r,'horse_id':by_number[r['number']]['horse_id']} for r in observation['odds']]
+    if c.get('automatic'):
+        start = min(c['start'],current_starts(db,c,now).get(c['number'],0))
+        if observation['updated']>now or not in_window(db,c,now):
+            db.execute("UPDATE toto_targets SET note='missed_window' WHERE race_id=?",(c['race_id'],))
+            return
+        # Preserve the exact identity and scratch state used for this observation.
+        body = encode(dict(updated=observation['updated'],odds=odds,window=c['window'],
+                           field_at=row['runners_at'],scheduled_by_provider=row['scheduled_start'],
+                           scratched=[r['startNumber'] for r in runners if r['scratched']],
+                           pool_status=c['pool_status']))
+        db.execute('INSERT INTO toto_observations VALUES(?,?,?,?,?,?,?)',
+                   (request_id,c['race_id'],c['pool_id'],now,start,'before_scheduled_start',body))
+        return
     phase = 'before_scheduled_start' if now < row['scheduled_start'] and observation['updated'] < row['scheduled_start'] else 'after_scheduled_start'
     db.execute('INSERT INTO toto_observations VALUES(?,?,?,?,?,?,?)',
                (request_id,c['race_id'],c['pool_id'],now,row['scheduled_start'],phase,encode({'updated':observation['updated'],'odds':odds})))
@@ -310,6 +452,10 @@ def save_odds(db, c, records, request_id, now):
 def read_race(db, day, track, number):
     row = db.execute('SELECT * FROM toto_targets WHERE date=? AND track=? AND number=?',(day,track,number)).fetchone()
     if row is None:
+        return None
+    # Private research permission does not include public republication.
+    if db.execute("""SELECT 1 FROM jobs WHERE path=? AND json_extract(context,'$.automatic')=1""",
+                  (f'toto:/cards/date/{day}@{track}',)).fetchone():
         return None
     result = dict(row)
     result['collection_failed'] = bool(db.execute(
@@ -328,6 +474,8 @@ def read_race(db, day, track, number):
         for observation in db.execute('SELECT * FROM toto_observations WHERE race_id=? ORDER BY observed_at DESC,request_id DESC LIMIT 3',(row['race_id'],)):
             item = dict(observation)
             item['data'] = json.loads(item.pop('body'))
+            if 'window' in item['data']:
+                continue
             result['observations'].append(item)
     return result
 
@@ -337,6 +485,11 @@ def coverage(db):
             'matched':db.execute("SELECT count(*) FROM toto_targets WHERE match_status='matched'").fetchone()[0],
             'unmatched':db.execute("SELECT count(*) FROM toto_targets WHERE match_status='unmatched'").fetchone()[0],
             'observations':db.execute('SELECT count(*) FROM toto_observations').fetchone()[0],
-            'pending':db.execute("SELECT count(*) FROM jobs WHERE path LIKE 'toto:%' AND status='pending'").fetchone()[0],
-            'failed':db.execute("SELECT count(*) FROM jobs WHERE path LIKE 'toto:%' AND status='failed'").fetchone()[0],
+            'early_races':db.execute("""SELECT count(DISTINCT race_id) FROM toto_observations
+                WHERE phase='before_scheduled_start' AND observed_at<scheduled_start-300
+                AND json_extract(body,'$.updated')<scheduled_start-300
+                AND EXISTS (SELECT 1 FROM json_each(body,'$.odds') WHERE json_extract(value,'$.probable')>0)
+                """).fetchone()[0],
+            'pending':db.execute("SELECT count(*) FROM jobs WHERE path GLOB 'toto:*' AND status='pending'").fetchone()[0],
+            'failed':db.execute("SELECT count(*) FROM jobs WHERE path GLOB 'toto:*' AND status='failed'").fetchone()[0],
             'last_fetched_at':db.execute('SELECT max(observed_at) FROM toto_observations').fetchone()[0]}

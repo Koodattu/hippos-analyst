@@ -14,7 +14,7 @@ from . import collector, maintenance, store
 
 
 def run(database, *, continuous=False, delay=30, daily_budget=200, pace_budget=False,
-        clock=time.time, sleep=time.sleep, fetch=None, emit=print):
+        clock=time.time, sleep=time.sleep, fetch=None, emit=print, auto_toto=False):
     """Use the same lock/ledger as manual collection; never clear stops or jobs."""
     if not collector.MIN_HIPPOS_DELAY <= delay <= 3600 or not 1 <= daily_budget <= 10000:
         raise ValueError(f'Use {collector.MIN_HIPPOS_DELAY}–3600 second spacing and a 1–10000 daily budget')
@@ -26,7 +26,8 @@ def run(database, *, continuous=False, delay=30, daily_budget=200, pace_budget=F
                 before = db.execute('SELECT count(*) FROM requests').fetchone()[0]
                 emit(f'Maintenance started for Helsinki date {today}')
                 outcome = maintenance.run(db, today, delay=delay, daily_budget=daily_budget,
-                                          clock=clock, sleep=sleep, fetch=fetch, emit=emit, pace_budget=pace_budget)
+                                          clock=clock, sleep=sleep, fetch=fetch, emit=emit, pace_budget=pace_budget,
+                                          auto_toto=auto_toto)
                 last_check = db.execute("SELECT value FROM maintenance_state WHERE name='integrity_checked_at'").fetchone()
                 checked_at = float(last_check[0]) if last_check else None
                 if not continuous or checked_at is None or checked_at // 86400 != clock() // 86400:
@@ -82,6 +83,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db', default='data/hippos.sqlite3')
     parser.add_argument('--continuous', action='store_true', help='Keep collecting until stopped; no OS schedule')
+    parser.add_argument('--auto-toto', action='store_true', help='Use shared slots for authorized private win-odds research')
     parser.add_argument('--pace-budget', action='store_true', help='Distribute the shared request allowance across the UTC day')
     parser.add_argument('--delay', type=float, default=30)
     parser.add_argument('--daily-budget', type=int, default=200)
@@ -100,7 +102,8 @@ def main(argv=None):
         logger.info('Worker PID %s; continuous=%s; delay=%s; daily_budget=%s',
                     os.getpid(), args.continuous, args.delay, args.daily_budget)
         outcome = run(database, continuous=args.continuous, delay=args.delay,
-                      daily_budget=args.daily_budget, pace_budget=args.pace_budget, emit=logger.info)
+                      daily_budget=args.daily_budget, pace_budget=args.pace_budget, emit=logger.info,
+                      auto_toto=args.auto_toto)
         return 2 if outcome in ('paused', 'retry', 'failed') else 0
     except RuntimeError as exc:
         if str(exc) == 'Another collector is using this database':

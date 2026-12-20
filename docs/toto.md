@@ -1,5 +1,50 @@
 # Veikkaus Toto enrichment
 
+## Automatic collection · 20 December 2026
+
+The owner confirmed authorization for private collection and model research.
+The deployed collector opts in with `--auto-toto`. Only enable that flag on
+installations covered by permission. Remove the flag to stop automatic work.
+Do not run a separate worker. The existing lock, request ledger, persistent
+stops, retry rules, pacing and global 10,000 attempts per UTC day still apply.
+Each automatic request uses one existing maintenance slot. The manual command
+keeps its 200 combined attempt ceiling and cannot consume private jobs.
+
+[Veikkaus's automation guidance](https://github.com/veikkaus/sport-games-robot#suorituskyky-ja-asiakkaiden-ohjelmien-toiminnallisuus-sekä-testaaminen)
+advises at least a minute between odds updates and at most four concurrent
+processes. It does not specify a daily quota. This installation uses one
+process and at least 60 seconds between any two Toto requests. The cap of
+40 attempts per UTC day includes discovery, failures, retries, probes and
+manual work. Anonymous service cookies stay in memory. There is no login,
+wagering or use of the reference software.
+
+The worker checks listed Finnish Toto and lunch races with fresh fields,
+no results and a known start. It prepares the next day after 20:00 Helsinki
+time. Per meeting it budgets two discovery calls, three per selected race
+and optionally three for a first early observation when there is room.
+Busy days split the allowance between meetings and take the earliest races
+first. The UTC ledger always wins over a planned slot.
+
+The primary sequence checks runners, the win pool and its odds at about
+30, 20 and 15 minutes before the earlier scheduled start supplied by the
+two sources. The first race can also have one early sequence more than
+an hour before start. Both passes check participants and scratches.
+Only OPEN races and OPEN or CONNECTED win pools qualify. Missing, changed
+or withdrawn fields, unknown states, a missed window or an exhausted
+budget can leave a gap. The worker never clears a provider or operator stop.
+
+New automatic observations are private and hidden from public racecards.
+The Aineisto page counts distinct races with at least one positive price
+whose update and retrieval both precede the scheduled start by over five
+minutes. This includes the two earlier pilot races. It does not certify
+complete books or actual off times. Observation records retain original
+hundredths, runner links, scratches, pool state, observation window and
+timestamps. The odds do not feed the live predictor. Future comparisons
+must use only data available at the prediction cutoff and compare complete
+matched fields. Historical final prices cannot recreate earlier prices.
+
+## Original manual pilot
+
 Pilot implemented 25 October 2026. The historical odds omission was fixed and
 live-verified later that day; collection was resumed with the owner’s authorization. Hippos remains the primary racing archive. Toto is
 an optional, bounded enrichment source for explicitly selected Finnish races.
@@ -22,13 +67,12 @@ Our implementation is deliberately stricter:
 - One shared OS worker lock for Hippos and Toto, one shared request ledger and
   global stop/cooldown state in `data/hippos.sqlite3`.
 - At least 60 seconds between Toto request starts, persisted across runs.
-- At most 40 Toto attempts per UTC day, including the recorded research probes;
-  at most 200 combined attempts per UTC day for `run-toto`. The Hippos automation
-  also uses the 200-attempt budget. Never raise its budget to get around this cap.
+- At most 40 Toto attempts per UTC day, including the recorded research probes,
+  and at most 200 combined attempts per UTC day for `run-toto`.
 - At most 20 requests in one Toto run; the default is eight. Select at most three
   races per seed and at most three observations per race, at least 15 minutes apart.
 - Only five documented GET endpoint families. No wagering, login, redirects,
-  arbitrary URLs, cookie sessions, or account credentials.
+  arbitrary URLs or account credentials.
 - HTTP 401/403/429, redirects and schema errors persistently pause collection.
   Retry-After survives restarts. Transient failures stop the run without retrying
   during it. Failed jobs are never requeued automatically. Existing global stops

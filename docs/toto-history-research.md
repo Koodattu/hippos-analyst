@@ -1,5 +1,13 @@
 # Historical Toto odds investigation
 
+**20 December 2026 update.** [The private scheduler](toto.md) now uses the
+existing worker. A read-only screen of Hippos runner fetches since September
+found 7,236 snapshots across 550 races more than five minutes before the
+archived scheduled start with no placing or disqualification. None had any
+positive win price for a starter. The pilot has two early observations, 15
+and 182 minutes before their respective starts, plus one final historical
+observation. No documented historical as-of win-odds feed was found.
+
 Investigated 10 November 2026 before implementing predictions. This pass read
 the live archive in a consistent read-only transaction, reviewed the existing
 importer and checked Veikkaus's official documentation. No new provider data
