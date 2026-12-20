@@ -179,6 +179,101 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.run_worker(), "paused")
         self.assertEqual(len(self.calls), 0)
 
+    def three_fields(self):
+        self.payloads[api.races_path(DAY, "H")] = [
+            {"race": dict(RACES[0]["race"], startNumber=n)} for n in "123"]
+        for n in "23":
+            self.payloads[api.runners_path(DAY, "H", n)] = [
+                dict(RUNNERS[0], startNumber=n, horseId=n)]
+        return api.runners_path(DAY, "H", "2"), api.runners_path(DAY, "H", "3")
+
+    def test_duplicate_number_isolates_whole_field_until_manual_retry(self):
+        bad, other = self.three_fields()
+        good = self.payloads[bad]
+        self.payloads[bad] = good + [dict(good[0], horseId="8", placing="2")]
+        self.assertEqual(self.run_worker(), "idle")
+        state = store.status(self.db)
+        self.assertIsNone(state["control"]["paused_reason"])
+        self.assertEqual(state["jobs"], {"done": 4, "failed": 1})
+        self.assertEqual(state["failed_jobs"][0]["path"], bad)
+        self.assertIn("manual retry", state["failed_jobs"][0]["last_error"])
+        self.assertEqual(self.calls[-1][0], other)
+        self.assertEqual(state["counts"]["entries"], 2)
+        self.assertEqual(state["counts"]["horses"], 2)
+        self.assertEqual(tuple(self.db.execute(
+            "SELECT outcome,snapshot_id FROM requests WHERE path=?", (bad,)).fetchone()),
+            ("schema_error", None))
+        self.db.close()
+        self.db = store.connect(self.path)
+        self.payloads[bad] = good
+        self.assertEqual(self.run_worker(), "idle")
+        self.assertEqual(len(self.calls), 5)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--db", str(self.path), "retry", bad]), 0)
+        self.assertEqual(self.run_worker(), "idle")
+        self.assertEqual(store.status(self.db)["jobs"], {"done": 5})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM entries").fetchone()[0], 3)
+
+    def test_duplicate_refresh_preserves_previous_observation_and_stops_on_second_race(self):
+        first, second = self.three_fields()
+        self.run_worker()
+        before = list(self.db.execute("SELECT * FROM entries ORDER BY race_number"))
+        for path in (first, second):
+            field = self.payloads[path]
+            self.payloads[path] = field + [dict(field[0], placing="2")]
+            store.enqueue(self.db, path, "runners",
+                          {"date": DAY, "track": "H", "number": field[0]["startNumber"]}, refresh=True)
+        self.assertEqual(self.run_worker(), "paused")
+        self.assertEqual(list(self.db.execute("SELECT * FROM entries ORDER BY race_number")), before)
+        state = store.status(self.db)
+        self.assertEqual(state["counts"]["snapshots"], 5)
+        self.assertEqual([j["path"] for j in state["failed_jobs"]], [second, first])
+        self.assertTrue(store.has_blocking_failure(self.db))
+        self.assertEqual(self.run_worker(), "paused")
+
+    def test_duplicate_without_peer_pauses(self):
+        path = api.runners_path(DAY, "H", "1")
+        self.payloads[path] = RUNNERS * 2
+        self.assertEqual(self.run_worker(), "paused")
+        self.assertTrue(store.has_blocking_failure(self.db))
+
+    def test_manual_retry_of_previous_duplicate_keeps_operator_pause(self):
+        bad, other = self.three_fields()
+        self.payloads[bad] *= 2
+        self.assertEqual(self.run_worker(max_requests=3), "limit")
+        # A previous collector stopped here without saving the rejected field.
+        with self.db:
+            self.db.execute("INSERT INTO requests(path,started_at,status,outcome) VALUES(?,?,200,'schema_error')",
+                            (bad, self.clock()))
+            self.db.execute("UPDATE jobs SET status='failed',attempts=1,last_error='Duplicate participant number' "
+                            "WHERE path=?", (bad,))
+            collector.pause(self.db, "Operator stop")
+        self.assertTrue(store.has_blocking_failure(self.db))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(main(["--db", str(self.path), "retry", bad]), 0)
+            self.assertEqual(self.run_worker(), "paused")
+            self.assertEqual(main(["--db", str(self.path), "resume"]), 0)
+
+        def stop_during_request(path):
+            with self.db:
+                collector.pause(self.db, "Later stop", self.clock() + 120)
+            return self.fetch(path)
+
+        self.assertEqual(self.run_worker(fetch=stop_during_request), "paused")
+        state = store.status(self.db)
+        self.assertEqual(state["control"]["paused_reason"], "Later stop")
+        self.assertEqual(state["control"]["paused_until"], self.clock() + 120)
+        self.assertFalse(store.has_blocking_failure(self.db))
+        self.assertEqual(state["failed_jobs"][0]["attempts"], 2)
+        self.assertNotIn(other, [path for path, _ in self.calls])
+
+    def test_duplicate_cannot_hide_malformed_later_runner(self):
+        bad, _ = self.three_fields()
+        self.payloads[bad] *= 2
+        self.payloads[bad].append(dict(RUNNERS[0], startNumber="2", absent=0))
+        self.assertEqual(self.run_worker(), "paused")
+        self.assertIn("absent", store.status(self.db)["failed_jobs"][0]["last_error"])
+
     def test_isolated_runner_500_survives_restart_until_explicit_retry(self):
         bad = api.runners_path(DAY, "H", "1")
         other = api.runners_path(DAY, "H", "2")

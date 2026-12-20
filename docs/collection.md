@@ -53,7 +53,8 @@ unless `--refresh` is specified. A seed command accepts up to 366 days.
   See [isolated race failures](#isolated-race-failures) for the retry limit.
 - HTTP 404/410 mark a job failed and stop that run, rather than interpreting a missing
   endpoint as a successfully collected empty race. Other unexpected statuses pause.
-- Schema errors pause the collector and retain existing normalized data. Failed
+- Schema errors pause the collector except for [isolated race failures](#isolated-race-failures).
+  Existing normalized data stays intact. Failed
   jobs require a deliberate retry after fixing the cause.
   Scratch indicators are required JSON booleans. Supplied cancellation, result,
   monte, Finnish-track, publication, and gallop flags must also be booleans;
@@ -93,9 +94,19 @@ when its individual retry time was deferred. Existing pauses and service-wide
 cooldowns still apply. Five consecutive transient failures still stop collection.
 
 The job stays `failed` with `HTTP 500 (isolated race, manual retry required)`.
-Only that failure is nonblocking. Other queues and older months can proceed.
+
+A duplicate participant number also leaves the whole field unsaved unless the
+two rows are identical normalized scratches. The collector checks every row
+before isolating the race. It requires a successful runner list at the same
+meeting among the last ten requests for other runner lists, with no failures
+in that window. Otherwise it pauses, as it does for any other schema error.
+The rejected request remains a `schema_error` in the ledger. An isolated job
+shows `Duplicate participant number (isolated race, manual retry required)`.
+Older failures without that marker still block collection until reviewed.
+
+Only these isolated failures let other queues and older months proceed.
 Missing fields remain missing and any previous observations stay intact.
-The worker log records the path and streak length. The `status` command and
+The worker log records the path and, for HTTP 500, the streak length. The `status` command and
 background JSON list up to 20 failed jobs, blocking failures first, with total
 attempts and last success. A null last success means no observation.
 

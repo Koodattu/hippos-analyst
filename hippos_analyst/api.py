@@ -18,6 +18,10 @@ class SchemaError(ValueError):
     """A response cannot safely be interpreted using the observed contract."""
 
 
+class DuplicateParticipant(SchemaError):
+    """An otherwise validated race field has ambiguous program numbers."""
+
+
 def iso_date(value):
     if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
         raise ValueError("Expected a date in YYYY-MM-DD format")
@@ -186,6 +190,7 @@ def normalize(kind, payload, context):
     output = []
     seen = set()
     scratched = {}
+    duplicate_participant = False
     for item in payload:
         if not isinstance(item, dict):
             raise SchemaError("Expected record objects")
@@ -250,15 +255,18 @@ def normalize(kind, payload, context):
                 if record.get(key) is not None:
                     record[key] = str(record[key])
             if record["programNumber"] in seen:
-                if record == scratched.get(record["programNumber"]):
-                    continue
-                raise SchemaError("Duplicate participant number")
+                if record != scratched.get(record["programNumber"]):
+                    # Check the remaining rows for other schema errors before classifying the field.
+                    duplicate_participant = True
+                continue
             seen.add(record["programNumber"])
             if record['absent'] is True:
                 scratched[record["programNumber"]] = record
             output.append(record)
         else:
             raise SchemaError("Unknown job kind")
+    if duplicate_participant:
+        raise DuplicateParticipant("Duplicate participant number")
     return output
 
 

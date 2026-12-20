@@ -10,11 +10,13 @@ from .api import races_path, runners_path, profile_path, horse_id
 
 # Persisted in jobs.last_error. All other failed jobs remain blocking.
 ISOLATED_RUNNER_ERROR = "HTTP 500 (isolated race, manual retry required)"
+ISOLATED_DUPLICATE_ERROR = "Duplicate participant number (isolated race, manual retry required)"
+ISOLATED_RUNNER_ERRORS = (ISOLATED_RUNNER_ERROR, ISOLATED_DUPLICATE_ERROR)
 
 
 def isolated_runner(job):
     return (job['status'] == 'failed' and job['kind'] == 'runners'
-            and job['last_error'] == ISOLATED_RUNNER_ERROR)
+            and job['last_error'] in ISOLATED_RUNNER_ERRORS)
 
 
 def has_blocking_failure(db):
@@ -371,7 +373,7 @@ def status(db):
                    for table in ("meetings", "races", "entries", "horses", "snapshots", "requests", "horse_profiles", "horse_parties", "horse_parents")},
         "failed_jobs": [dict(row) for row in db.execute(
             "SELECT path,last_error,attempts,last_success FROM jobs WHERE status='failed' "
-            "ORDER BY last_error IS ?,path LIMIT 20", (ISOLATED_RUNNER_ERROR,))],
+            "ORDER BY kind='runners' AND coalesce(last_error IN (?,?),0),path LIMIT 20", ISOLATED_RUNNER_ERRORS)],
     }
 
 

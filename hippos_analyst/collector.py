@@ -84,6 +84,15 @@ def isolate_runner_failures(db, emit):
         emit(f"Isolated {path} after {failures} HTTP 500 responses. Review before using retry.")
 
 
+def healthy_runner_peers(db, path):
+    """Require a saved field at this meeting and no recent failures on other races."""
+    meeting = path.rsplit("/", 1)[0] + "/"
+    peers = db.execute("""SELECT path,outcome FROM requests
+        WHERE path GLOB '/race/*/start/*' AND path!=? ORDER BY id DESC LIMIT 10""", (path,)).fetchall()
+    return (any(peer["path"].startswith(meeting) for peer in peers)
+            and all(peer["outcome"] == "ok" for peer in peers))
+
+
 def run(db, *, max_requests=25, delay=15, daily_budget=500,
         fetch=None, clock=time.time, sleep=time.sleep, emit=print, provider='hippos', queue='all',
         pace_budget=False):
@@ -218,8 +227,15 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
             # Error text is ours; response bodies (including error pages) stay out of logs.
             with db:
                 db.execute("UPDATE requests SET outcome='schema_error',finished_at=? WHERE id=?", (clock(), request_id))
-                db.execute("UPDATE jobs SET status='failed',last_error=? WHERE path=?", (str(exc), job["path"]))
-                pause(db, "Unexpected response schema; inspect failed job before resuming")
+                isolated = isinstance(exc, api.DuplicateParticipant) and healthy_runner_peers(db, job["path"])
+                error = store.ISOLATED_DUPLICATE_ERROR if isolated else str(exc)
+                db.execute("UPDATE jobs SET status='failed',last_error=? WHERE path=?", (error, job["path"]))
+                if not isolated:
+                    db.execute("UPDATE control SET paused_reason=? WHERE id=1 AND paused_reason IS NULL",
+                               ("Unexpected response schema; inspect failed job before resuming",))
+            if isolated:
+                emit(f"{job['path']} {error}")
+                continue
             emit(f"Stopped on schema change: {exc}")
             return "paused"
     emit(f"Run limit reached; completed {completed} requests. Remaining work is saved.")
