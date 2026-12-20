@@ -16,6 +16,9 @@ from . import api
 BASE_URL = 'https://www.veikkaus.fi/api/toto-info/v1'
 PREFIX = 'toto:'
 DAILY_BUDGET = 40
+CHECKPOINT_BUDGET = 200
+CHECKPOINTS = (60,30,15,5)
+SETUP_LEAD = 120*60
 MIN_DELAY = 60
 _cookies = HTTPCookieProcessor()
 
@@ -215,11 +218,21 @@ def upcoming(db, first, last):
             yield day,track,number,start,fetched
 
 
-def plan(db, today, now):
+def plan(db, today, now, *, checkpoints=False):
     """Discover today's cards and prepare tomorrow's after the evening meetings."""
     from .store import enqueue as add
     tomorrow = (date.fromisoformat(today)+timedelta(days=1)).isoformat()
     end = tomorrow if datetime.fromtimestamp(now,ZoneInfo('Europe/Helsinki')).hour>=20 else today
+    if checkpoints:
+        # Adopt untouched pilot work, including meetings prepared the previous evening.
+        # Never move a retry, reopen a finished job or relabel an earlier observation.
+        db.execute("""UPDATE jobs SET context=json_set(context,'$.checkpoints',1),
+                         next_attempt=CASE kind WHEN 'toto_runners' THEN json_extract(context,'$.start')-?
+                                                ELSE next_attempt END
+                      WHERE status='pending' AND attempts=0 AND path GLOB 'toto:*'
+                      AND (kind IN ('toto_cards','toto_races') OR (kind='toto_runners' AND path GLOB '*@late'))
+                      AND json_extract(context,'$.automatic')=1 AND json_extract(context,'$.checkpoints') IS NULL
+                      AND json_extract(context,'$.date') BETWEEN ? AND ?""",(SETUP_LEAD,today,end))
     reconcile_fields(db,today,end,now)
     meetings = {}
     for day,track,number,start,fetched in upcoming(db,today,end):
@@ -228,21 +241,44 @@ def plan(db, today, now):
     count = 0
     for (day,track),starts in meetings.items():
         key = f'toto:/cards/date/{day}@{track}'
-        if db.execute('SELECT 1 FROM jobs WHERE path=?',(key,)).fetchone():
+        existing = db.execute('SELECT context FROM jobs WHERE path=?',(key,)).fetchone()
+        if existing:
+            if checkpoints and json.loads(existing[0]).get('automatic'):
+                add_late_fields(db,day,track,starts,now)
             continue
-        # Reserve discovery and a full runner/pool/price chain for each race.
-        # Share the daily allowance across meetings, including one early check.
-        cards = sum(d==day for d,t in meetings)
-        limit = (DAILY_BUDGET//cards-2)//3
-        if limit < 1:
-            continue
-        numbers = list(starts)[:limit]
+        numbers = list(starts)
+        if not checkpoints:
+            # Pilot reserves two discovery requests and three calls per selected race.
+            share = DAILY_BUDGET//sum(d==day for d,t in meetings)
+            numbers = numbers[:max(0,(share-2)//3)]
+            if not numbers:
+                continue
         for number in numbers:
             db.execute('INSERT OR IGNORE INTO toto_targets(date,track,number) VALUES(?,?,?)',(day,track,number))
-        c = dict(date=day,track=track,numbers=numbers,automatic=True,
-                 early=3*len(numbers)+5 <= DAILY_BUDGET//cards)
+        c = dict(date=day,track=track,numbers=numbers,automatic=True)
+        if checkpoints:
+            c['checkpoints'] = True
+        else:
+            c['early'] = 3*len(numbers)+5 <= share
         count += add(db,key,'toto_cards',c,80)
     return count
+
+
+def add_late_fields(db, day, track, starts, now):
+    """New Hippos fields can use the meeting's saved race list without a new GET."""
+    from .report_index import head
+    known = dict(db.execute('SELECT number,card_id FROM toto_targets WHERE date=? AND track=?',(day,track)))
+    missing = [n for n in starts if n not in known]
+    card = next((v for v in known.values() if v),None)
+    if not missing or not card:
+        return
+    races,_ = head(db,f'toto:/card/{card}/races')
+    if not races:
+        return
+    db.executemany('INSERT INTO toto_targets(date,track,number) VALUES(?,?,?)',
+                   ((day,track,n) for n in missing))
+    link_races(db,dict(date=day,track=track,numbers=missing,automatic=True,checkpoints=True,card_id=card),
+               races,now)
 
 
 def reconcile_fields(db, first, last, now):
@@ -271,7 +307,7 @@ def in_window(db, c, now):
     if 'number' not in c:
         return any(starts.get(n,0)>now+300 for n in c['numbers'])
     start = starts.get(c['number'])
-    if not start or min(start,c['start']) <= now+300:
+    if not start or min(start,c['start']) <= now+60*c.get('minutes',5):
         return False
     if c['window']=='early' and min(start,c['start']) <= now+3600:
         return False
@@ -285,7 +321,7 @@ def in_window(db, c, now):
     return True
 
 
-def due(db, now):
+def due(db, now, limit=DAILY_BUDGET):
     """Choose one private job without making the Hippos queue wait for Toto."""
     jobs = db.execute("""SELECT * FROM jobs WHERE status='pending' AND next_attempt<=?
         AND path GLOB 'toto:*' AND json_extract(context,'$.automatic')=1
@@ -300,9 +336,14 @@ def due(db, now):
         midnight = now - now%86400
         used,last = db.execute("""SELECT count(*) FILTER(WHERE started_at>=?),max(started_at)
             FROM requests WHERE started_at>=? AND path GLOB 'toto*'""",(midnight,min(midnight,now-MIN_DELAY))).fetchone()
-        if used < DAILY_BUDGET and (last is None or now-last >= MIN_DELAY):
-            return job
-        break
+        if used >= limit or (last is not None and now-last < MIN_DELAY):
+            return None
+        # Leave space for an imminent price check instead of starting discovery.
+        if job['kind']!='toto_odds' and db.execute("""SELECT 1 FROM jobs WHERE status='pending'
+                AND next_attempt BETWEEN ? AND ? AND kind='toto_odds'
+                AND json_extract(context,'$.minutes') IS NOT NULL LIMIT 1""",(now,now+MIN_DELAY)).fetchone():
+            return None
+        return job
     return None
 
 
@@ -317,9 +358,10 @@ def private_runners(db, c, race, now):
         db.execute("UPDATE toto_targets SET note='not_open' WHERE race_id=?",(c['race_id'],))
         return
     path = f"/race/{c['race_id']}/runners"
-    if c['early'] and c['number']==c['numbers'][0] and start > now+3600:
+    if c.get('early') and not c.get('checkpoints') and c['number']==c['numbers'][0] and start > now+3600:
         enqueue(db,path+'@early','toto_runners',dict(c,window='early',start=start),now)
-    enqueue(db,path+'@late','toto_runners',dict(c,window='late',start=start),start-1800)
+    lead = SETUP_LEAD if c.get('checkpoints') else 1800
+    enqueue(db,path+'@late','toto_runners',dict(c,window='late',start=start),start-lead)
 
 
 def seed(db, day, track, numbers, samples=3, interval=1800):
@@ -372,8 +414,48 @@ def save_runners(db, c, records, matched, now):
                (encode(matched or records),now,'matched' if matched else 'unmatched',None if matched else 'runners',c['race_id']))
     if matched:
         suffix = '@'+c['window'] if c.get('automatic') else ''
-        due_at = c['start']-1200 if c.get('window')=='late' else 0
+        due_at = c['start']-1200 if c.get('window')=='late' and not c.get('checkpoints') else 0
         enqueue(db, f"/race/{c['race_id']}/pools"+suffix, 'toto_pools', c, due_at)
+
+
+def schedule_quotes(db, c, pool, now):
+    """Work backwards across meetings so simultaneous cutoffs share one worker."""
+    for minutes in CHECKPOINTS:
+        cutoff = c['start']-60*minutes
+        if cutoff > now:
+            window = f'm{minutes}'
+            enqueue(db,f"/pool/{pool['poolId']}/odds@{window}",'toto_odds',
+                    dict(c,pool_id=pool['poolId'],pool_status=pool['poolStatus'],
+                         window=window,minutes=minutes,cutoff=cutoff),cutoff-45)
+    # Allow for the response and shared 8.64s slots. Move only unattempted
+    # quotes, by at most four extra minutes. Receipt still has a hard cutoff.
+    following = float('inf')
+    for path,cutoff,due_at in db.execute("""SELECT path,json_extract(context,'$.cutoff') AS cutoff,next_attempt
+            FROM jobs WHERE status='pending' AND kind='toto_odds' AND attempts=0
+            AND json_extract(context,'$.cutoff')>? ORDER BY cutoff DESC,path DESC""",(now,)).fetchall():
+        slot = max(cutoff-285,min(cutoff-45,following-75))
+        if slot < due_at:
+            db.execute("UPDATE jobs SET next_attempt=? WHERE path=?",(slot,path))
+        following = min(slot,due_at)
+
+
+def link_races(db, c, records, now):
+    for number in c['numbers']:
+        race = next((r for r in records if r['number'] == number), None)
+        if race is None:
+            db.execute("UPDATE toto_targets SET match_status='unmatched',note='race' WHERE date=? AND track=? AND number=?", (c['date'],c['track'],number))
+            continue
+        local = db.execute('SELECT distance FROM races WHERE date=? AND track=? AND number=?', (c['date'],c['track'],number)).fetchone()
+        if str(local[0]) != race['distance']:
+            db.execute("UPDATE toto_targets SET match_status='unmatched',note='distance' WHERE date=? AND track=? AND number=?", (c['date'],c['track'],number))
+            continue
+        db.execute('UPDATE toto_targets SET card_id=?,race_id=?,scheduled_start=?,race_status=? WHERE date=? AND track=? AND number=?',
+                   (c['card_id'],race['raceId'],race['startTime'],race['raceStatus'],c['date'],c['track'],number))
+        rc = {**c,'number':number,'race_id':race['raceId']}
+        if c.get('automatic'):
+            private_runners(db,rc,race,now)
+        else:
+            enqueue(db, f"/race/{race['raceId']}/runners", 'toto_runners', rc)
 
 
 def save_response(db, job, records, request_id, now):
@@ -387,22 +469,7 @@ def save_response(db, job, records, request_id, now):
         c['card_id'] = candidates[0]['cardId']
         enqueue(db, f"/card/{c['card_id']}/races", 'toto_races', c)
     elif kind == 'toto_races':
-        for number in c['numbers']:
-            race = next((r for r in records if r['number'] == number), None)
-            if race is None:
-                db.execute("UPDATE toto_targets SET match_status='unmatched',note='race' WHERE date=? AND track=? AND number=?", (c['date'],c['track'],number))
-                continue
-            local = db.execute('SELECT distance FROM races WHERE date=? AND track=? AND number=?', (c['date'],c['track'],number)).fetchone()
-            if str(local[0]) != race['distance']:
-                db.execute("UPDATE toto_targets SET match_status='unmatched',note='distance' WHERE date=? AND track=? AND number=?", (c['date'],c['track'],number))
-                continue
-            db.execute('UPDATE toto_targets SET card_id=?,race_id=?,scheduled_start=?,race_status=? WHERE date=? AND track=? AND number=?',
-                       (c['card_id'],race['raceId'],race['startTime'],race['raceStatus'],c['date'],c['track'],number))
-            rc = {**c,'number':number,'race_id':race['raceId']}
-            if c.get('automatic'):
-                private_runners(db,rc,race,now)
-            else:
-                enqueue(db, f"/race/{race['raceId']}/runners", 'toto_runners', rc)
+        link_races(db,c,records,now)
     elif kind == 'toto_runners':
         save_runners(db,c,records,matched_runners(db,c,records),now)
     elif kind == 'toto_pools':
@@ -414,6 +481,9 @@ def save_response(db, job, records, request_id, now):
             db.execute("UPDATE toto_targets SET note='pool_not_open' WHERE race_id=?",(c['race_id'],))
             return
         db.execute('UPDATE toto_targets SET pool_id=? WHERE race_id=?', (pool['poolId'],c['race_id']))
+        if c.get('checkpoints'):
+            schedule_quotes(db,c,pool,now)
+            return
         suffix = c.get('window','1')
         due_at = c['start']-900 if suffix=='late' else 0
         enqueue(db, f"/pool/{pool['poolId']}/odds@{suffix}", 'toto_odds',

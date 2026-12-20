@@ -149,7 +149,7 @@ def run(db, today, *, max_requests=40, delay=30, daily_budget=200, pace_budget=F
         collector.isolate_runner_failures(db, emit)
         plan = prepare(db,today,now,paced_budget=daily_budget if pace_budget else None)
         if auto_toto and plan['history'].get('reason') != 'twelve_empty_months':
-            plan['toto_cards'] = toto.plan(db,today,now)
+            plan['toto_cards'] = toto.plan(db,today,now,checkpoints=auto_toto=='checkpoints')
     with db:
         directory_index.backfill_activity(db)
     emit(json.dumps(plan))

@@ -83,7 +83,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db', default='data/hippos.sqlite3')
     parser.add_argument('--continuous', action='store_true', help='Keep collecting until stopped; no OS schedule')
-    parser.add_argument('--auto-toto', action='store_true', help='Use shared slots for authorized private win-odds research')
+    research = parser.add_mutually_exclusive_group()
+    research.add_argument('--auto-toto', action='store_true', help='Sample private win odds within the 40-request pilot')
+    research.add_argument('--toto-checkpoints', dest='auto_toto', action='store_const', const='checkpoints',
+                          help='Collect private win odds at four checkpoints within 200 shared slots per day')
     parser.add_argument('--pace-budget', action='store_true', help='Distribute the shared request allowance across the UTC day')
     parser.add_argument('--delay', type=float, default=30)
     parser.add_argument('--daily-budget', type=int, default=200)

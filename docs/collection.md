@@ -8,8 +8,9 @@ The deployed [backfill policy](backfill.md) uses a single continuous worker
 paced across 10,000 attempts per UTC day (8.64 seconds per slot). The CLI defaults
 below remain available; historical run notes describe their settings at that time.
 
-The deployed collector reserves up to 40 of its existing daily slots for
-[private pre-race Toto snapshots](toto.md). The optional manual pilot uses
+The deployed collector uses up to 200 of its existing daily slots for
+[private pre-race Toto snapshots](toto.md) at 60, 30, 15 and 5 minutes
+before scheduled starts. The optional manual pilot uses
 `seed-toto` and `run-toto`.
 It shares the same lock, request ledger and global stops, with a 60-second minimum
 and 40-request Toto daily cap within the combined 200-request operating budget.

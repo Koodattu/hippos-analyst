@@ -3,8 +3,9 @@
 ## Automatic collection · 20 December 2026
 
 The owner confirmed authorization for private collection and model research.
-The deployed collector opts in with `--auto-toto`. Only enable that flag on
-installations covered by permission. Remove the flag to stop automatic work.
+The deployed collector opts in with `--toto-checkpoints`. The smaller
+`--auto-toto` pilot remains available separately. Only enable one of these
+options on installations covered by permission. Omit both to stop automatic work.
 Do not run a separate worker. The existing lock, request ledger, persistent
 stops, retry rules, pacing and global 10,000 attempts per UTC day still apply.
 Each automatic request uses one existing maintenance slot. The manual command
@@ -14,21 +15,29 @@ keeps its 200 combined attempt ceiling and cannot consume private jobs.
 advises at least a minute between odds updates and at most four concurrent
 processes. It does not specify a daily quota. This installation uses one
 process and at least 60 seconds between any two Toto requests. The cap of
-40 attempts per UTC day includes discovery, failures, retries, probes and
-manual work. Anonymous service cookies stay in memory. There is no login,
+200 attempts per UTC day includes discovery, failures, retries, probes and
+manual work. The pilot and manual command stop at 40 total Toto attempts.
+Anonymous service cookies stay in memory. There is no login,
 wagering or use of the reference software.
 
 The worker checks listed Finnish Toto and lunch races with fresh fields,
 no results and a known start. It prepares the next day after 20:00 Helsinki
-time. Per meeting it budgets two discovery calls, three per selected race
-and optionally three for a first early observation when there is room.
-Busy days split the allowance between meetings and take the earliest races
-first. The UTC ledger always wins over a planned slot.
+time. It attempts all eligible races. Plan for two discovery requests per
+meeting, then one runner list, one win pool and four prices per race.
+Later Hippos fields can reuse the saved list of races. The UTC ledger
+always wins over a planned slot. For 676 racing days in the local archive
+from January 2025 through 19 December 2026, the median planned load was
+62 requests, the 95th percentile 124 and the maximum 186, before retries.
 
-The primary sequence checks runners, the win pool and its odds at about
-30, 20 and 15 minutes before the earlier scheduled start supplied by the
-two sources. The first race can also have one early sequence more than
-an hour before start. Both passes check participants and scratches.
+Runner checks begin two hours before the earlier of the two scheduled starts.
+Each pool schedules private quotes for 60, 30, 15 and 5 minutes before start.
+The worker aims 45 seconds early to allow for receipt. Overlapping deadlines
+across tracks can move a request up to four additional minutes earlier.
+Always use actual observation and source times. An unchanged quote can have
+an older source time. A late response cannot count for that checkpoint.
+Each price request rechecks the saved field and scratches against Hippos.
+An earlier pilot observation stays in its original window. Unattempted
+pilot runner checks for the late window move to the new schedule.
 When the provider adds a two-letter registry suffix, the complete base
 name must still match and the [UELN issuing registry](https://www.ueln.net/ueln-presentation/rules-of-attribution-of-the-ueln)
 must independently confirm the suffix. Birthplace and current registration
@@ -55,7 +64,7 @@ live-verified later that day; collection was resumed with the owner’s authoriz
 an optional, bounded enrichment source for explicitly selected Finnish races.
 The browser reads SQLite only and never polls either provider.
 
-## Access and limits
+## Manual access and limits
 
 The [official Toto documentation](https://github.com/veikkaus/sport-games-robot#toto-pelit)
 documents `X-ESA-API-Key: ROBOT` for automated clients. This shared identifier is

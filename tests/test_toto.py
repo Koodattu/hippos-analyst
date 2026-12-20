@@ -66,7 +66,7 @@ class TotoTests(unittest.TestCase):
         self.assertEqual(self.run_worker(),'idle')
         self.calls.clear()
 
-    def auto_pass(self):
+    def auto_pass(self, mode=True):
         from hippos_analyst import maintenance
         def fetch(key):
             if key.startswith('toto:'):
@@ -75,8 +75,109 @@ class TotoTests(unittest.TestCase):
             return response([])
         # Isolate scheduling from unrelated historical work.
         with patch.object(maintenance,'prepare',return_value={'history':{}}):
-            return maintenance.run(self.db,DAY,auto_toto=True,daily_budget=10000,delay=1,pace_budget=True,
+            return maintenance.run(self.db,DAY,auto_toto=mode,daily_budget=10000,delay=1,pace_budget=True,
                 clock=self.clock,sleep=self.clock.sleep,fetch=fetch,emit=lambda _:None)
+
+    def checkpoint_setup(self):
+        self.prepare_live()
+        for lead in (10000,9900,7200,7100):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+
+    def test_four_private_checkpoints_reuse_field_and_pool(self):
+        self.checkpoint_setup()
+        self.assertEqual(len(self.calls),4)
+        for minutes in (60,30,15,5):
+            self.clock.now=self.start-minutes*60-45
+            self.odds['updated']=int(self.clock()*1000)
+            self.auto_pass('checkpoints')
+            self.auto_pass('checkpoints')
+        self.assertEqual(len(self.calls),8)
+        rows=self.db.execute('SELECT observed_at,body FROM toto_observations ORDER BY observed_at').fetchall()
+        self.assertEqual([json.loads(r['body'])['window'] for r in rows],['m60','m30','m15','m5'])
+        for r,minutes in zip(rows,(60,30,15,5)):
+            self.assertLess(r['observed_at'],self.start-60*minutes)
+            self.assertEqual(json.loads(r['body'])['updated'],r['observed_at'])
+        self.assertEqual(toto.coverage(self.db)['early_races'],1)
+        self.assertIsNone(Archive(self.db).race(DAY,'H','1')['toto'])
+
+    def test_simultaneous_checkpoints_move_earlier_without_bursting(self):
+        self.checkpoint_setup()
+        with self.db:
+            toto.schedule_quotes(self.db,dict(start=self.start,automatic=True),
+                                 dict(poolId='405',poolStatus='OPEN'),self.clock())
+        times=[r[0] for r in self.db.execute("SELECT next_attempt FROM jobs WHERE kind='toto_odds' ORDER BY next_attempt")]
+        self.assertEqual(len(times),8)
+        self.assertTrue(all(b-a>=60 for a,b in zip(times,times[1:])))
+        for minutes,a,b in zip((60,30,15,5),times[::2],times[1::2]):
+            self.assertLess(b,self.start-minutes*60)
+            self.assertGreater(a,self.start-minutes*60-300)
+
+    def test_later_hippos_field_uses_saved_card_without_repeating_discovery(self):
+        self.prepare_live()
+        self.races['collection'].append(dict(self.races['collection'][0],raceId=203,number=2))
+        for _ in range(2):
+            self.auto_pass('checkpoints')
+            self.clock.now+=61
+        races=self.payloads[api.races_path(DAY,'H')]
+        races.append({'race':dict(races[0]['race'],startNumber='2')})
+        self.payloads[api.runners_path(DAY,'H','2')]=[dict(self.payloads[api.runners_path(DAY,'H','1')][0],startNumber='2')]
+        self.seed(refresh=True)
+        self.assertEqual(self.run_worker(),'idle')
+        self.calls.clear()
+        self.auto_pass('checkpoints')
+        self.auto_pass('checkpoints')
+        self.assertEqual(self.calls,[])
+        self.assertEqual(toto.coverage(self.db)['targets'],2)
+        self.assertEqual(toto.coverage(self.db)['pending'],2)
+
+    def test_checkpoint_adopts_pending_pilot_without_repeating_early_work(self):
+        self.prepare_live()
+        for _ in range(5):
+            self.auto_pass()
+            self.clock.now+=61
+        self.assertEqual(toto.coverage(self.db)['observations'],1)
+        for lead in (7200,7100,3645):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+        self.assertEqual(len(self.calls),8)
+        self.assertEqual(toto.coverage(self.db)['observations'],2)
+        self.assertEqual(toto.coverage(self.db)['pending'],3)
+
+    def test_checkpoint_missed_deadlines_and_scratch(self):
+        self.checkpoint_setup()
+        self.clock.now=self.start-3600
+        self.auto_pass('checkpoints')
+        self.assertEqual(len(self.calls),4)
+        self.clock.now=self.start-1801
+        def delayed(key):
+            self.clock.now+=2
+            return response(self.odds)
+        collector.run(self.db,auto_toto='checkpoints',queue='history',max_requests=1,
+                      clock=self.clock,sleep=self.clock.sleep,fetch=delayed,emit=lambda _:None)
+        self.assertEqual(toto.coverage(self.db)['observations'],0)
+        self.assertEqual(toto.coverage(self.db)['pending'],2)
+        with self.db:
+            self.db.execute("UPDATE entries SET data=json_set(data,'$.absent',json('true'))")
+        for lead in (945,345):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+        self.assertEqual(len(self.calls),4)
+        self.assertEqual(toto.coverage(self.db)['pending'],0)
+
+    def test_checkpoint_cap_includes_probes_and_preserves_hippos_slots(self):
+        self.prepare_live()
+        with self.db:
+            self.db.executemany("INSERT INTO requests(path,started_at) VALUES('toto-research:/probe',?)",
+                                [(self.clock()-120,)]*199)
+        self.auto_pass('checkpoints')
+        self.assertEqual(len(self.calls),1)
+        self.clock.now+=61
+        with self.db:
+            store.enqueue(self.db,api.calendar_path('2025-01-01'),'calendar',{'date':'2025-01-01'})
+        self.assertEqual(self.auto_pass('checkpoints'),'limit')
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(self.db.execute("SELECT outcome FROM requests ORDER BY id DESC LIMIT 1").fetchone()[0],'ok')
 
     def test_auto_toto_paced_shared_worker_private_and_two_windows(self):
         from hippos_analyst import compact

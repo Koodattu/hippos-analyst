@@ -110,6 +110,7 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
         raise ValueError('Automatic Toto requests require bounded maintenance queues')
     if not 1 <= max_requests <= 500 or not 1 <= daily_budget <= 10000 or not MIN_HIPPOS_DELAY <= delay <= 3600:
         raise ValueError(f"Use 1–500 requests/run, a 1–10000 daily budget and a {MIN_HIPPOS_DELAY}–3600 second delay")
+    toto_limit = toto.CHECKPOINT_BUDGET if auto_toto=='checkpoints' else toto.DAILY_BUDGET
     completed = 0
     for _ in range(max_requests):
         control = db.execute("SELECT * FROM control WHERE id=1").fetchone()
@@ -130,7 +131,7 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
         private_job = None
         if auto_toto:
             with db:
-                private_job = toto.due(db,now)
+                private_job = toto.due(db,now,toto_limit)
         use_toto = private_job is not None or provider == 'toto'
         job = private_job or db.execute("SELECT * FROM jobs WHERE status='pending' AND next_attempt<=? "
                          "AND (path LIKE 'toto:%')=? AND (" + queue_filter + ") "
@@ -171,8 +172,8 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
                 continue
             if use_toto:
                 provider_used = db.execute("SELECT count(*) FROM requests WHERE started_at>=? AND path LIKE 'toto%'", (midnight,)).fetchone()[0]
-                if provider_used >= toto.DAILY_BUDGET:
-                    emit(f'Toto daily budget reached ({provider_used}/{toto.DAILY_BUDGET}); no request sent.')
+                if provider_used >= toto_limit:
+                    emit(f'Toto daily budget reached ({provider_used}/{toto_limit}); no request sent.')
                     return 'budget'
             if db.execute("SELECT paused_reason FROM control WHERE id=1").fetchone()[0]:
                 return "paused"
