@@ -2,11 +2,12 @@ import { loadSaved, toggleSaved, loadPeople, togglePerson } from './saved.mjs';
 import { trackMap } from './track-map.mjs';
 import { photoFigure, handlePhotoError } from './photos.mjs';
 import { fi as t } from './locales/fi.mjs';
-import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, orderEntries, coverageState, kilometerTime, isWinner, hasResult, resultText, calendarSelection, calendarParams, calendarPage, raceOrder, horseReturnRoute, personReturnRoute, personReference, returnContext, sameView, runnerPrediction, runnerMarket, equipmentCodes, nextSort, calendarRaceRoute, showRaceDistance, podiumPlace } from './model.mjs';
+import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, orderEntries, coverageState, kilometerTime, isWinner, hasResult, resultText, calendarSelection, calendarParams, calendarPage, raceOrder, horseReturnRoute, personReturnRoute, personReference, compareFollowed, returnContext, sameView, runnerPrediction, runnerMarket, equipmentCodes, nextSort, calendarRaceRoute, showRaceDistance, podiumPlace } from './model.mjs';
 
 const app = document.querySelector('#app');
 app.addEventListener('error', handlePhotoError, true);
-let overview, controller, generation = 0, currentRace, renderedRoute, searchTimer;
+let overview, clockOffset, controller, generation = 0, currentRace, renderedRoute, searchTimer;
+const todayInFinland = () => localDay(new Date(Date.now() + clockOffset));
 const previewCache = new Map();
 const icon = name => {
   const paths = { calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18m-13 4h2m4 0h2"/>',
@@ -24,8 +25,15 @@ const icon = name => {
   return `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
 };
 const link = (name, params, label, cls = '') => `<a class="${cls}" ${cls.split(' ').includes('selected')?'aria-current="page"':''} href="${e(name === 'race' ? calendarRaceRoute(params) : route(name, params))}">${label}</a>`;
-const dateText = (day, options = {}) => new Intl.DateTimeFormat('fi-FI', { day: 'numeric', month: 'numeric', year: 'numeric', ...options, timeZone: 'Europe/Helsinki' }).format(new Date(`${day}T12:00:00Z`));
-const timestamp = value => value ? new Intl.DateTimeFormat('fi-FI', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Helsinki' }).format(new Date(value * 1000)) : t.noUpdate;
+const dates = new Map();
+const timeFormat = new Intl.DateTimeFormat('fi-FI', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Helsinki' });
+function dateText(day, options = {}) {
+  const key = [options.weekday, 'year' in options ? options.year : 'numeric'].join('/');
+  if (!dates.has(key)) dates.set(key, new Intl.DateTimeFormat('fi-FI',
+    { day: 'numeric', month: 'numeric', year: 'numeric', ...options, timeZone: 'Europe/Helsinki' }));
+  return dates.get(key).format(new Date(`${day}T12:00:00Z`));
+}
+const timestamp = value => value ? timeFormat.format(new Date(value * 1000)) : t.noUpdate;
 const trackName = m => m.data.formattedTrackName || m.city || m.track;
 const badge = (label, cls = '') => `<span class="badge ${cls}">${e(label)}</span>`;
 const source = () => `<a class="source-link" href="https://heppa.hippos.fi/heppa/app" target="_blank" rel="noreferrer">${e(t.openSource)} ${icon('external')}</a>`;
@@ -46,16 +54,16 @@ function shell(name) {
   };
   app.innerHTML = `<header class="app-header"><a href="#/calendar" class="brand"><span class="brand-mark">${icon('trackMark')}</span><span>${e(t.brand)}</span></a>
     <nav class="main-nav" aria-label="${e(t.primaryNav)}">
-      ${navItem('calendar', t.calendar, 'calendar', ['calendar','meeting','race'])}
+      ${navItem('calendar', t.calendarNav, 'calendar', ['calendar','meeting','race'])}
       ${navItem('horses', t.horses, 'horseshoe', ['horses','horse'])}
       ${navItem('people', t.people, 'people', ['people','person','party'])}
       ${navItem('tracks', t.tracks, 'pin', ['tracks','track'])}
-      ${navItem('saved', t.saved, 'bookmark')}
+      ${navItem('saved', t.savedNav, 'bookmark')}
       ${navItem('analytics', t.analytics, 'analytics')}
     </nav>
     <nav class="utility-nav" aria-label="${e(t.secondaryNav)}">
       ${navItem('predictions', t.predictionNav)}
-      ${navItem('coverage', t.coverageTitle)}
+      ${navItem('coverage', t.coverageNav)}
     </nav>
     </header>
     <main id="main" tabindex="-1"><div class="loading" role="status">${e(t.loading)}</div></main>`;
@@ -78,9 +86,17 @@ function freshness(value) {
 }
 
 async function calendarView(params) {
-  const today = localDay(new Date(overview.now));
+  const signal = controller.signal;
+  const today = todayInFinland();
   const range = dateRange(params, overview, today);
-  const data = await api('calendar', { ...range, track: params.track || '', offset: params.offset || '0', view:'compact' });
+  const {day,course,number:requested} = params;
+  // A direct selection already identifies the field. Read it alongside the
+  // calendar, but only display it if still listed on the returned page.
+  const [data, direct] = await Promise.all([
+    api('calendar', { ...range, track: params.track || '', offset: params.offset || '0', view:'compact' }),
+    day && course && requested ? api('race',{date:day,track:course,number:requested}).catch(error=>({error})) : null,
+  ]);
+  signal.throwIfAborted();
   const pageLink = (offset, label) => link('calendar', calendarPage(params, range, offset), e(label), 'button calendar-page');
   const pages = data.total > data.limit ? `<nav class="pagination" aria-label="${e(t.meetingPages)}">${data.offset > 0 ? pageLink(Math.max(0, data.offset - data.limit), t.previous) : '<span></span>'}<span>${e(t.page(data.offset + 1, Math.min(data.offset + data.limit, data.total), data.total))}</span>${data.offset + data.limit < data.total ? pageLink(data.offset + data.limit, t.next) : '<span></span>'}</nav>` : '';
   const selection = calendarSelection(data.meetings, params, today);
@@ -88,48 +104,52 @@ async function calendarView(params) {
   if (selection) {
     const { meeting: m, number } = selection;
     if (number) {
-      currentRace = await api('race', { date: m.date, track: m.track, number });
-      detail = raceDetail(currentRace, params, raceOrder(params));
+      const field = direct && m.date===day && m.track===course && number===requested
+        ? direct : await api('race', { date: m.date, track: m.track, number });
+      if (field.error) throw field.error;
+      signal.throwIfAborted();
+      currentRace = field;
+      detail = raceDetail(currentRace, params);
     } else detail = `<div class="selected-heading"><h2>${e(trackName(m))}</h2><p>${e(dateText(m.date))}</p></div>${empty(t.noRaces, t.noRacesHint)}`;
   }
   const sorting = params.sort ? {sort:params.sort,dir:params.dir||'asc'} : {order:raceOrder(params)};
   const changeWeek = delta => ({ ...sorting, from: addDays(range.from, delta), to: addDays(range.to, delta), track: params.track || '' });
   return `${originBack(params.returnTo)}<h1 class="sr-only" tabindex="-1">${e(t.calendar)}</h1>
-<div class="calendar-workspace"><section class="meeting-browser" aria-label="${e(t.selectMeeting)}"><div class="meeting-controls"><div class="meeting-browser-heading"><h2>${e(t.meetingHeading)}</h2><span class="meeting-range" title="${e(dateText(range.from))}–${e(dateText(range.to))}">${e(dateText(range.from,{year:undefined}))}–${e(dateText(range.to,{year:undefined}))}</span><div>${link('calendar', changeWeek(-7), icon('back') + `<span class="sr-only">${e(t.earlier)}</span>`, 'week-arrow')}${link('calendar', changeWeek(7), icon('arrow') + `<span class="sr-only">${e(t.later)}</span>`, 'week-arrow')}</div></div>
+<div class="calendar-workspace"><section class="meeting-browser" aria-label="${e(t.selectMeeting)}"><div class="meeting-controls"><div class="meeting-browser-heading"><h2>${e(t.meetingHeading)}</h2><span class="meeting-range" title="${e(dateText(range.from))}–${e(dateText(range.to))}">${e(dateText(range.from,{year:undefined}))}–${e(dateText(range.to,{year:undefined}))}</span><div><button type="button" class="filter-toggle" aria-expanded="false" aria-controls="calendar-filter">${e(t.filters)}</button>${link('calendar', changeWeek(-7), icon('back') + `<span class="sr-only">${e(t.earlier)}</span>`, 'week-arrow')}${link('calendar', changeWeek(7), icon('arrow') + `<span class="sr-only">${e(t.later)}</span>`, 'week-arrow')}</div></div>
 
     <form id="calendar-filter" class="filters sidebar-filters"><div class="segmented">${link('calendar', { ...sorting, track: params.track || '' }, e(t.near), params.range !== 'all' && !params.from ? 'selected' : '')}${link('calendar', { ...sorting, from: addDays(today, -6), to: today, track: params.track || '' }, e(t.lastWeekShort))}${link('calendar', { ...sorting, range: 'all', track: params.track || '' }, e(t.archiveShort), params.range === 'all' ? 'selected' : '')}</div>
     <label class="track-filter"><span class="sr-only">${e(t.track)}</span><select name="track"><option value="">${e(t.allTracks)}</option>${Object.entries(overview.tracks).map(([code, label]) => `<option value="${e(code)}" ${code === params.track ? 'selected' : ''}>${e(label)}</option>`).join('')}</select></label>
     <details class="custom-dates"><summary>${e(t.customDates)}</summary><div class="date-fields"><label>${e(t.from)}<input name="from" type="date" value="${e(range.from)}" required></label><label>${e(t.to)}<input name="to" type="date" value="${e(range.to)}" required></label><button type="submit" class="button primary">${e(t.apply)}</button></div></details></form></div>
     ${pages}<div class="meeting-list">${data.meetings.map(m => {
       const selected = selection.meeting.date === m.date && selection.meeting.track === m.track;
-      return `<article class="meeting-card${selected ? ' selected' : ''}"><a class="meeting-select" href="${e(route('calendar', calendarParams(params, m, m.races[0]?.number)))}" ${selected ? 'aria-current="true"' : ''}><div class="meeting-meta"><span class="meeting-date"><strong>${e(dateText(m.date, { weekday: 'short', year: undefined }))}</strong>${m.date === today ? badge(t.today, 'accent') : m.date === addDays(today, 1) ? badge(t.tomorrow, 'accent') : ''}</span><span>${e(m.start_time ? t.at(m.start_time.slice(0, 5)) : t.unknown)}</span></div><h3>${e(trackName(m))}</h3>${m.name ? `<p class="meeting-name">${e(m.name)}</p>` : ''}${m.canceled ? badge(t.canceled, 'warning') : ''}</a>
+      return `<article class="meeting-card${selected ? ' selected' : ''}"><a class="meeting-select" href="${e(route('calendar', calendarParams(params,m,calendarSelection([m],{},today).number)))}" ${selected ? 'aria-current="true"' : ''}><div class="meeting-meta"><span class="meeting-date"><strong>${e(dateText(m.date, { weekday: 'short', year: undefined }))}</strong>${m.date === today ? badge(t.today, 'accent') : m.date === addDays(today, 1) ? badge(t.tomorrow, 'accent') : ''}</span><span>${e(m.start_time ? t.at(m.start_time.slice(0, 5)) : t.unknown)}</span></div><h3>${e(trackName(m))}</h3>${m.name ? `<p class="meeting-name">${e(m.name)}</p>` : ''}${m.canceled ? badge(t.canceled, 'warning') : ''}</a>
       <div class="quick-races" aria-label="${e(t.raceHeading)}">${m.races.map(r => `<a href="${e(route('calendar', calendarParams(params, m, r.number)))}" aria-label="${e(t.directRace(r.number))}" ${selected && selection.number === r.number ? 'aria-current="true"' : ''}>${e(r.number)}</a>`).join('')}</div></article>`;
     }).join('')}</div></section><section class="selected-race" id="selected-race" aria-label="${e(t.selectedMeeting)}" tabindex="-1">${data.meetings.length ? detail : empty(t.empty, t.emptyHint, link('calendar', { ...sorting, range: 'all', track: params.track || '' }, e(t.archive), 'button'))}</section></div>`;
 }
 
 async function predictionResultsView(params) {
-  const today = localDay(new Date(overview.now));
+  const today = todayInFinland();
   const filters = {from:params.from || addDays(today,-30),to:params.to || today,mode:params.mode || 'backtest'};
   const data = await api('predictions/results',{...filters,offset:params.offset || '0'});
   const summary = data.summary;
   const probability = value => value == null ? t.unknown : percent(value);
-  const decimal = value => value == null ? t.unknown : value.toLocaleString('fi-FI',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const decimal = oddsText;
   const horse = runner => link('horse',{id:runner.id,returnTo:returnContext(location.hash)},e(runner.name));
   return `${header(t.predictionResults,'')}
-    <form id="prediction-filter" class="filters"><label>${e(t.from)}<input name="from" type="date" value="${e(filters.from)}" required></label><label>${e(t.to)}<input name="to" type="date" value="${e(filters.to)}" required></label><label>${e(t.predictionResults)}<select name="mode"><option value="backtest" ${filters.mode==='backtest'?'selected':''}>${e(t.predictionBacktest)}</option><option value="forecast" ${filters.mode==='forecast'?'selected':''}>${e(t.predictionForecast)}</option></select></label><button class="button primary">${e(t.apply)}</button></form>
+    <form id="prediction-filter" class="filters"><label>${e(t.from)}<input name="from" type="date" value="${e(filters.from)}" required></label><label>${e(t.to)}<input name="to" type="date" value="${e(filters.to)}" required></label><label>${e(t.predictionMode)}<select name="mode"><option value="backtest" ${filters.mode==='backtest'?'selected':''}>${e(t.predictionBacktest)}</option><option value="forecast" ${filters.mode==='forecast'?'selected':''}>${e(t.forecastMode)}</option></select></label><button class="button primary">${e(t.apply)}</button></form>
     <div class="summary-strip">${stats([[summary.evaluated||0,t.predictionEvaluated],[probability(summary.hit_rate),t.predictionHitRate],[probability(summary.market_hit_rate),t.predictionMarketRate],[summary.unscored||0,t.predictionUnscored]])}</div>
     <p class="prediction-note">${e(filters.mode==='backtest'?t.predictionRetrospective:t.predictionProspective)} ${data.fit_cutoff?e(t.predictionCutoff(dateText(data.fit_cutoff))):''}</p>
-    ${data.rows.length?`<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.predictionResults)}"><table class="prediction-results-table"><thead><tr>${[t.date,t.meeting,t.predictionPick,t.winProbability,t.modelOdds,t.predictionWinner,t.predictionOutcome].map(label=>`<th scope="col">${e(label)}</th>`).join('')}</tr></thead><tbody>${data.rows.map(row=>`<tr><td>${e(dateText(row.date))}</td><td>${link('race',{date:row.date,track:row.track,number:row.number,sort:'prediction',dir:'desc',returnTo:returnContext(location.hash)},`${e(overview.tracks[row.track]||row.track)}<small>${e(t.race(row.number))}</small>`)}</td><td>${row.picks.map(horse).join('<br>')}</td><td class="numeric">${e(probability(row.picks[0].probability))}</td><td class="numeric">${e(decimal(row.picks[0].model_odds))}</td><td>${horse(row.winner)}<small>${e(probability(row.winner.probability))} · ${e(t.predictionRank(row.winner_rank))}</small></td><td>${badge(row.hit_credit===1?t.predictionHit:row.hit_credit>0?t.predictionTie:t.predictionMiss,row.hit_credit>0?'success':'')}</td></tr>`).join('')}</tbody></table></div>${peoplePagination('predictions',filters,data,t.predictionResults)}`:empty(t.predictionNoResults,t.predictionNoResultsHint)}
+    ${data.rows.length?`<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.predictionResults)}"><table class="prediction-results-table"><thead><tr>${[t.date,t.meeting,t.predictionPick,t.winProbability,t.modelOdds,t.predictionWinner,t.predictionOutcome].map(label=>`<th scope="col">${e(label)}</th>`).join('')}</tr></thead><tbody>${data.rows.map(row=>`<tr><td>${e(dateText(row.date))}</td><td>${link('race',{date:row.date,track:row.track,number:row.number,sort:'prediction',dir:'desc',returnTo:returnContext(location.hash)},`${e(overview.tracks[row.track]||row.track)}<small>${e(t.race(row.number))}</small>`)}</td><td data-label="${e(t.predictionPick)}">${row.picks.map(horse).join('<br>')}</td><td class="numeric">${e(probability(row.picks[0].probability))}</td><td class="numeric" data-label="${e(t.modelOdds)}">${e(decimal(row.picks[0].model_odds))}</td><td data-label="${e(t.predictionWinner)}">${horse(row.winner)}<small>${e(probability(row.winner.probability))} · ${e(t.predictionRank(row.winner_rank))}</small></td><td>${badge(row.hit_credit===1?t.predictionHit:row.hit_credit>0?t.predictionTie:t.predictionMiss,row.hit_credit>0?'success':'')}</td></tr>`).join('')}</tbody></table></div>${peoplePagination('predictions',filters,data,t.predictionResults)}`:empty(t.predictionNoResults,t.predictionNoResultsHint)}
     <details class="prediction-note"><summary>${e(t.predictionMetrics)}</summary><p>${e(t.predictionMetricText(decimal(summary.log_loss),decimal(summary.brier),decimal(summary.market_log_loss),summary.market_races||0))}</p><p>${e(t.predictionOddsMeaning)}</p></details>
     ${Object.keys(data.excluded).length?`<details class="prediction-note"><summary>${e(t.predictionExcluded)}</summary><ul>${Object.entries(data.excluded).map(([key,value])=>`<li>${e(t.predictionReasons[key]||t.unknown)}: ${e(value)}</li>`).join('')}</ul></details>`:''}`;
 }
 
 async function coverageView(params) {
   const data = await api('coverage', { offset: params.offset || '0' });
-  return `${header(t.coverageTitle, t.calendarSummary(overview.meeting_count, overview.race_count, overview.horse_count), '', freshness(overview.last_fetched_at))}
+  return `${header(t.coverageTitle, t.calendarSummary(...[overview.meeting_count,overview.race_count,overview.horse_count].map(metricFormat.count.format)), '', freshness(overview.last_fetched_at))}
     <div class="collection-status" role="status">${e(overview.paused ? t.pausedHint : overview.failed ? t.failedHint : t.collectionHint)} ${e(t.queue(overview.pending))}</div>
-    ${note(t.coverageMeaning + " " + t.sourceTime + " " + t.localHint)}${overview.toto?.targets ? `<section class="toto-coverage"><h2>${e(t.totoTitle)}</h2><p>${e(t.totoCount(overview.toto.matched, overview.toto.observations))} · ${e(t.queue(overview.toto.pending))}</p>${overview.toto.unmatched ? `<p>${e(t.totoUnmatched)}: ${overview.toto.unmatched}</p>` : ''}${freshness(overview.toto.last_fetched_at)}</section>` : ''}
-    ${data.days.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.coverageTitle)}"><table><thead><tr>${[t.date, t.collectionState, t.meetingHeading, t.racecard, t.calendarUpdated].map(x => `<th scope="col">${e(x)}</th>`).join('')}</tr></thead><tbody>${data.days.map(day => `<tr><td>${link('calendar', {from:day.date,to:day.date}, e(dateText(day.date)))}</td><td>${e(t[coverageState(day)])}${day.status === 'failed' ? `<small>${e(t.failed)}</small>` : day.status === 'pending' && day.fetched_at !== null ? `<small>${e(t.refreshPending)}</small>` : ''}</td><td class="numeric">${day.fetched_at === null ? t.unknown : e(day.meetings)}</td><td>${day.fetched_at === null ? t.unknown : e(t.fields(day.fields, day.races))}${day.missing_lists ? `<small>${e(t.missingLists(day.missing_lists))}</small>` : ''}</td><td>${e(timestamp(day.fetched_at))}</td></tr>`).join('')}</tbody></table></div>` : empty(t.noCoverage, t.noCoverageHint)}
+    ${note(t.coverageMeaning + " " + t.sourceTime + " " + t.localHint)}${overview.toto?.targets ? `<details class="toto-coverage"><summary>${e(t.totoTitle)}</summary><p>${e(t.totoCount(overview.toto.matched, overview.toto.observations))} · ${e(t.queue(overview.toto.pending))}</p>${overview.toto.unmatched ? `<p>${e(t.totoUnmatched)}: ${overview.toto.unmatched}</p>` : ''}${freshness(overview.toto.last_fetched_at)}</details>` : ''}
+    ${data.days.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.coverageTitle)}"><table class="coverage-table"><thead><tr>${[t.date, t.collectionState, t.meetingHeading, t.racecard, t.calendarUpdated].map(x => `<th scope="col">${e(x)}</th>`).join('')}</tr></thead><tbody>${data.days.map(day => `<tr><td>${link('calendar', {from:day.date,to:day.date}, e(dateText(day.date)))}</td><td>${e(t[coverageState(day)])}${day.status === 'failed' ? `<small>${e(t.failed)}</small>` : day.status === 'pending' && day.fetched_at !== null ? `<small>${e(t.refreshPending)}</small>` : ''}</td><td class="numeric">${day.fetched_at === null ? t.unknown : e(day.meetings)}</td><td>${day.fetched_at === null ? t.unknown : e(t.fields(day.fields, day.races))}${day.missing_lists ? `<small>${e(t.missingLists(day.missing_lists))}</small>` : ''}</td><td>${e(timestamp(day.fetched_at))}</td></tr>`).join('')}</tbody></table></div>` : empty(t.noCoverage, t.noCoverageHint)}
     <div class="pagination">${data.offset ? link('coverage', {offset:Math.max(0,data.offset-data.limit)}, e(t.previous), 'button') : '<span></span>'}<span>${e(t.page(data.total ? data.offset+1 : 0, Math.min(data.offset+data.limit,data.total),data.total))}</span>${data.offset+data.limit<data.total ? link('coverage',{offset:data.offset+data.limit},e(t.next),'button') : '<span></span>'}</div>`;
 }
 
@@ -140,13 +160,15 @@ const metricFormat = {
 };
 
 async function analyticsView(params) {
-  const data = await api('analytics',{...params,today:localDay(new Date(overview.now))});
+  const data = await api('analytics',{...params,today:todayInFinland()});
   const {role,metric,period,leaders,coverage} = data;
   const filters = {role,metric,period};
   const navigate = (change,label,cls='') => link('analytics',{...filters,...change},label,cls);
   const format = (key,value) => value == null ? t.unknown : (metricFormat[key] || metricFormat.count).format(value);
   const roles = {horse:t.horses,trainer:t.trainers,driver:t.drivers};
   const columns = Object.entries(t.analyticsMetrics);
+  // Keep the selected measure next to the name, including on narrow screens.
+  columns.unshift(...columns.splice(columns.findIndex(([key])=>key===metric),1));
   const tiles = Object.entries(t.analyticsLeaders).filter(([key])=>leaders[key]).map(([key,label])=>{
     const row = leaders[key];
     return navigate({metric:key},`<span>${e(label)}</span><strong>${e(format(key,row[key]))}</strong>
@@ -165,7 +187,7 @@ async function analyticsView(params) {
       navigate({role:key},e(label),key===role?'selected':'')).join('')}</nav>
     <nav class="segmented" aria-label="${e(t.analyticsPeriod)}">${Object.entries(t.analyticsPeriods).map(([key,label])=>
       navigate({period:key},e(label),key===period?'selected':'')).join('')}</nav></div>
-    ${tiles ? `<div class="analytics-leaders">${tiles}</div>` : ''}
+    ${tiles ? `<details class="leader-summary"><summary>${e(t.analyticsSummary)}</summary><div class="analytics-leaders">${tiles}</div></details>` : ''}
     ${role!=='horse' ? `<p class="analytics-caption">${e(t.analyticsPersonMoney)}</p>` : ''}
     ${metric==='rate' ? `<p class="analytics-caption">${e(t.analyticsMinStarts(data.rate_min_starts))}</p>` : ''}
     <div class="table-scroll" tabindex="0" role="region" aria-label="${e(roles[role])}"><table class="leaderboard"><thead><tr>
@@ -204,15 +226,15 @@ function trackCard(track, returnTo) {
 }
 
 async function tracksView() {
-  const {rows} = await api('tracks', {all:1, today: localDay(new Date(overview.now))});
+  const {rows} = await api('tracks', {all:1, today: todayInFinland()});
   const venues = rows.filter(track => track.city !== 'Paikallisravit')
-    .sort((a,b)=>Number(Boolean(b.image))-Number(Boolean(a.image)));
+    .sort((a,b)=>(a.next_date||'9999').localeCompare(b.next_date||'9999'));
   const returnTo = route('tracks');
   return `<div class="tracks-workspace">${trackMap(venues, returnTo)}<section class="track-results" aria-label="${e(t.tracks)}">${venues.length ? `<div class="track-directory">${venues.map(track => trackCard(track, returnTo)).join('')}</div>` : empty(t.noMatches, t.noMatchesHint)}</section></div>`;
 }
 
 async function trackView(params) {
-  const data = await api('track', {...params, today: localDay(new Date(overview.now)), view:'compact'});
+  const data = await api('track', {...params, today: todayInFinland(), view:'compact'});
   const track = data.track, coords = track.coordinates;
   const facts = [[t.trackLocation, track.city], [t.trackAddress, track.address], [t.trackCode, track.code],
     [t.trackCategory, t.trackCategories[track.category] || track.category]];
@@ -260,13 +282,14 @@ function equipmentText(entry) {
   return [shoes,cart].filter(Boolean).join(' · ');
 }
 
-const oddsText = value => value === null ? t.unknown : value.toLocaleString('fi-FI',{minimumFractionDigits:2,maximumFractionDigits:2});
+const oddsFormat = new Intl.NumberFormat('fi-FI',{minimumFractionDigits:2,maximumFractionDigits:2});
+const oddsText = value => value == null ? t.unknown : oddsFormat.format(value);
 
 function oddsCell(entry, toto) {
   const market = runnerMarket(entry,toto);
   const observed = market.history[0];
   const hint = observed ? `${t.totoObserved(timestamp(observed.observedAt))} · ${t.totoSourceTime(timestamp(observed.sourceAt))}` : t.oddsHint;
-  return `<td class="numeric odds-cell" title="${e(hint)}"><strong>${e(oddsText(market.value))}</strong>${market.value !== null || observed ? `<small>${e(market.source)}</small>` : ''}${market.runner?.scratched && !entry.absent ? `<small class="scratch-note">${e(t.totoMismatch)}</small>` : ''}</td>`;
+  return `<td class="numeric odds-cell" data-label="${e(t.oddsShort)}" title="${e(hint)}"><strong>${e(oddsText(market.value))}</strong>${market.value !== null || observed ? `<small>${e(market.source)}</small>` : ''}${market.runner?.scratched && !entry.absent ? `<small class="scratch-note">${e(t.totoMismatch)}</small>` : ''}</td>`;
 }
 
 function marketHistory(id) {
@@ -294,24 +317,70 @@ function raceSort(params = parseRoute(location.hash).params) {
   return params.sort ? params : {sort: raceOrder(params) === 'result' ? 'placing' : '', dir:'asc'};
 }
 
-function raceTable(entries, order = 'program', form = {}, toto = null) {
-  const sort = raceSort();
-  const showDistance = showRaceDistance(currentRace.race, entries);
-  const columns = [['number',t.number],['name',t.horse],['prediction',t.winProbability],['form',t.priorForm],['driver',t.driver],...(showDistance ? [['distance',t.distance]] : []),['odds',t.winOdds],['placing',t.placing],['time',t.kmTime],['prize',t.prize]];
-  return `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.racecard)}"><table class="runner-table"><thead><tr>${columns.map(([key,label])=>sortHeader(key,label,sort,key==='form'?t.formSort:'')).join('')}${chevronHeader}</tr></thead><tbody>${orderEntries(entries,sort,form,toto,currentRace.prediction).map(r => `<tr class="expandable ${r.absent ? 'scratched' : isWinner(r) ? 'winner' : ''}" ${disclosure('horse',r.horseId,r.horseName,currentRace.meeting.date)} data-runner="${e(r.horseId)}" data-entry="${e(JSON.stringify(r))}"><td><div class="number-cell"><span class="program-number">${e(r.programNumber)}</span></div></td><td>${link('horse',{id:r.horseId,returnTo:returnContext(location.hash)},e(r.horseName),'horse-name')}<small>${e(t.trainer)}: ${personLink(r,'trainer')}</small><small class="equipment">${e(equipmentText(r))}</small></td>${predictionCell(r,currentRace.prediction)}<td class="form-cell">${recentForm(form[r.horseId])}</td><td>${personLink(r,'driver')}</td>${showDistance ? `<td class="numeric">${e(r.distance || t.unknown)}</td>` : ''}${oddsCell(r,toto)}<td><span class="place" data-podium="${podiumPlace(r) ?? ''}">${e(r.absent?t.absent:resultText(r,'placing',t.unknown))}</span></td><td class="numeric">${e(kilometerTime(r,t.unknown))}</td><td class="numeric">${hasResult(r)&&r.price!=null&&r.price!==''?`${e(r.price)} €`:t.unknown}</td>${chevronCell}</tr>`).join('')}</tbody></table></div>`;
+function raceContext({prediction, race, meeting}) {
+  const ready = prediction?.status === 'ready';
+  const unavailable = {unsupported:t.predictionUnsupported, unknown_result:t.predictionUnknownResult,
+    stale:t.predictionStale, changed_field:t.predictionChanged};
+  const label = ready ? (prediction.mode === 'forecast' ? t.predictionForecast : t.predictionBacktest)
+    : unavailable[prediction?.status] || t.noPrediction;
+  return `<details class="race-context"><summary>${e(label)}${ready ? ' · '+e(timestamp(prediction.created_at)) : ''}</summary>
+    ${meeting.name ? `<p class="event-mobile">${e(meeting.name)}</p>` : ''}
+    ${ready ? `<p>${e(t.predictionModel)}. ${prediction.mode==='backtest'?e(t.predictionTestNote):''}</p>` : ''}
+    <p>${e(t.sourceTime)} ${e(t.formHint)} ${e(race.has_results?t.resultHint:t.noResultHint)}</p></details>`;
 }
 
-const percent = value => (value*100).toLocaleString('fi-FI',{maximumFractionDigits:1})+' %';
+function raceTable({race, entries, form, toto, prediction, meeting}) {
+  const sort = raceSort();
+  const results = race.has_results;
+  const showDistance = showRaceDistance(race,entries);
+  const modeled = prediction?.status === 'ready';
+  const columns = [['number',t.number],['name',t.horse],
+    ...(results ? [['placing',t.placing],['time',t.kmTime]] : []),
+    ['form',t.priorForm],['driver',t.driver],...(showDistance ? [['distance',t.distance]] : []),
+    ...(modeled ? [['prediction',t.modelEstimate]] : []),['odds',t.winOdds],...(results ? [['prize',t.prize]] : [])];
+  const returnTo = returnContext(location.hash);
+  const followed = new Set(savedState(loadSaved).ids);
+  const rows = orderEntries(entries,sort,form,toto,prediction).map(r => {
+    const equipment = equipmentText(r);
+    const saved = followed.has(String(r.horseId));
+    const placing = r.absent ? t.absent : resultText(r,'placing',t.unknown);
+    return `<tr class="expandable ${r.absent?'scratched':isWinner(r)?'winner':''}"
+        ${disclosure('horse',r.horseId,r.horseName,meeting.date)} data-runner="${e(r.horseId)}">
+      <td class="bib"><span class="program-number">${e(r.programNumber)}</span>
+        <button type="button" class="bookmark" data-save="${e(r.horseId)}" aria-pressed="${saved}"
+          aria-label="${e(t.follow+' · '+r.horseName)}">${icon('bookmark')}</button></td>
+      <td class="runner-name">${link('horse',{id:r.horseId,returnTo},e(r.horseName),'horse-name')}
+        ${r.absent&&!results ? badge(t.absent,'warning') : ''}
+        <small>${e(t.trainer)}: ${personLink(r,'trainer')}</small>
+        ${equipment ? `<small class="equipment">${e(equipment)}</small>` : ''}</td>
+      ${results ? `<td class="finish"><span class="place" data-podium="${podiumPlace(r) ?? ''}">${e(placing)}</span></td>
+        <td class="numeric pace" data-label="${e(t.kmTime)}">${e(kilometerTime(r,t.unknown))}</td>` : ''}
+      <td class="form-cell" aria-label="${e(t.recentFirst)}">${recentForm(form[r.horseId])}</td>
+      <td class="driver" data-label="${e(t.driver)}">${personLink(r,'driver')}</td>
+      ${showDistance ? `<td class="numeric distance">${e(r.distance ? r.distance+' m' : t.unknown)}</td>` : ''}
+      ${modeled ? predictionCell(r,prediction) : ''}${oddsCell(r,toto)}
+      ${results ? `<td class="numeric prize">${hasResult(r)&&r.price!=null&&r.price!==''?`${e(r.price)} €`:t.unknown}</td>` : ''}
+      ${chevronCell}</tr>`;
+  }).join('');
+  return `<div id="save-feedback" role="status"></div>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.racecard)}">
+      <table class="runner-table${modeled?' modeled':''}"><thead><tr>${columns.map(([key,label])=>sortHeader(key,label,sort,key==='form'?t.formSort:'')).join('')}${chevronHeader}</tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+}
+
+const percent = value => metricFormat.rate.format(value);
 function predictionCell(entry, prediction) {
   const runner = runnerPrediction(entry,prediction);
-  return `<td class="numeric prediction-cell" ${runner ? `title="${e(t.predictionHistory(runner.history_count))}"` : ''}><strong>${runner ? e(percent(runner.probability)) : e(t.unknown)}</strong></td>`;
+  return `<td class="numeric prediction-cell" data-label="${e(t.winProbability)}" ${runner ? `title="${e(t.predictionHistory(runner.history_count))}"` : ''}><strong>${runner ? e(percent(runner.probability)) : e(t.unknown)}</strong></td>`;
 }
 function raceDetail(data, calendarContext = {}) {
   const {meeting:m,race:r,races,entries} = data;
-  return `<div class="selected-heading"><div><h2>${e(trackName(m))}</h2><p>${e(dateText(m.date,{weekday:'long'}))} · ${e(m.name||'')}</p></div>${venueLink(m)}</div>
-    ${m.canceled?badge(t.canceled,'warning'):''}<nav class="race-tabs" aria-label="${e(t.raceHeading)}">${races.map(item=>link('calendar',calendarParams(calendarContext,m,item.number),e(t.race(item.number)),item.number===r.number?'selected':'')).join('')}</nav>
-    <section class="race-detail"><div class="race-heading"><div><h2>${e(t.race(r.number))} <span>${e(r.data.plannedTime?t.at(r.data.plannedTime):'')}</span></h2><p>${e(raceMeta(r))} · ${e(r.entry_count===null?t.noUpdate:t.entries(entries.length))}</p></div><aside class="race-status">${badge(r.has_results?t.results:r.field_fetched_at?t.racecard:t.incomplete)}${freshness(r.field_fetched_at)}</aside></div>
-    <div id="race-table">${r.field_fetched_at===null?empty(t.noField,''):!entries.length?empty(t.emptyField,''):raceTable(entries,'program',data.form,data.toto)}</div>
+  return `<div class="selected-heading"><div><h2>${e(trackName(m))}</h2><p>${e(dateText(m.date,{weekday:'long'}))}${m.name?`<span class="event-name"> · ${e(m.name)}</span>`:''}</p></div>${venueLink(m)}</div>
+    ${m.canceled?badge(t.canceled,'warning'):''}<nav class="race-tabs" aria-label="${e(t.raceHeading)}">${races.map(item=>link('calendar',calendarParams(calendarContext,m,item.number),
+      `<strong>${e(t.race(item.number))}</strong><small>${e(item.data.plannedTime || t.unknown)}</small>`,item.number===r.number?'selected':'')).join('')}</nav>
+    <section class="race-detail"><div class="race-heading"><div><h2>${e(t.race(r.number))} <span title="${e(t.scheduled)}">${e(r.data.plannedTime?t.at(r.data.plannedTime):'')}</span></h2><p>${e(raceMeta(r))} · ${e(r.entry_count===null?t.noUpdate:t.entries(entries.length))}</p></div><aside class="race-status">${badge(r.has_results?t.results:r.field_fetched_at?t.racecard:t.incomplete,r.has_results?'success':'')}${freshness(r.field_fetched_at)}</aside></div>
+    ${entries.length ? raceContext(data) : ''}
+    <div id="race-table">${r.field_fetched_at===null?empty(t.noField,''):!entries.length?empty(t.emptyField,''):raceTable(data)}</div>
     </section>`;
 }
 
@@ -337,16 +406,16 @@ function directoryToolbar(kind, params, breeds = []) {
 function directoryTable(rows, kind, params) {
   const horses = kind==='horses';
   const columns = horses?[['name',t.horse],['breed',t.breed],['age',t.age],['gender',t.gender],['entries',t.entriesShort],['last_date',t.lastStart],['next_date',t.nextStart]]:[['name',t.name],['role',t.role],['horses',t.horses],['entries',t.entriesShort],['last_date',t.lastStart],['next_date',t.nextStart]];
-  return `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(horses?t.horses:t.people)}"><table class="directory-table"><thead><tr>${columns.map(([k,l])=>sortHeader(k,l,params)).join('')}${chevronHeader}</tr></thead><tbody>${rows.map(r=>{
+  return `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(horses?t.horses:t.people)}"><table class="directory-table ${kind}"><thead><tr>${columns.map(([k,l])=>sortHeader(k,l,params)).join('')}${chevronHeader}</tr></thead><tbody>${rows.map(r=>{
     const target = horses?'horse':['owner','breeder'].includes(r.role)?'party':'person';
     const name = r.name||t.unnamedPerson(r.id);
-    return `<tr class="expandable" ${disclosure(horses?'horse':r.role,r.id,name)}><td><div class="identity-cell">${link(target,{id:r.id,...(!horses?{role:r.role}:{}),returnTo:returnContext(location.hash)},e(name),'horse-name')}</div></td>${horses?`<td>${e(t.breeds[r.breed]||r.breed||t.unknown)}</td><td class="numeric">${e(r.age??t.unknown)}</td><td>${e(t.genders[r.gender]||r.gender||t.unknown)}</td>`:`<td>${e(t[r.role])}</td><td class="numeric">${e(r.horses)}</td>`}<td class="numeric">${e(r.entries??(horses?0:t.unknown))}</td><td>${r.last_date?e(dateText(r.last_date)):t.unknown}</td><td>${r.next_date?e(dateText(r.next_date)):t.unknown}</td>${chevronCell}</tr>`;
+    return `<tr class="expandable" ${disclosure(horses?'horse':r.role,r.id,name)}><td><div class="identity-cell">${link(target,{id:r.id,...(!horses?{role:r.role}:{}),returnTo:returnContext(location.hash)},e(name),'horse-name')}</div></td>${horses?`<td>${e(t.breeds[r.breed]||r.breed||t.unknown)}</td><td class="numeric" data-label="${e(t.age)}">${e(r.age??t.unknown)}</td><td>${e(t.genders[r.gender]||r.gender||t.unknown)}</td>`:`<td>${e(t[r.role])}</td><td class="numeric" data-label="${e(t.horses)}">${e(r.horses)}</td>`}<td class="numeric" data-label="${e(t.entriesShort)}">${e(r.entries??(horses?0:t.unknown))}</td><td data-label="${e(t.lastStart)}">${r.last_date?e(dateText(r.last_date)):t.unknown}</td><td data-label="${e(t.nextStart)}">${r.next_date?e(dateText(r.next_date)):t.unknown}</td>${chevronCell}</tr>`;
   }).join('')}</tbody></table></div>`;
 }
 
 async function directoryView(kind, params) {
-  const data = await api(`directory/${kind}`,{...params,today:localDay(new Date(overview.now))});
-  return `<div class="directory-heading">${header(t[kind])}<span role="status">${e(t.directoryCount(data.total))}</span></div>${directoryToolbar(kind,params,data.breeds)}
+  const data = await api(`directory/${kind}`,{...params,today:todayInFinland()});
+  return `<div class="directory-heading">${header(t[kind])}<span role="status">${e(t.directoryCount(metricFormat.count.format(data.total)))}</span></div>${directoryToolbar(kind,params,data.breeds)}
     ${data.rows.length?directoryTable(data.rows,kind,params):empty(t.noMatches,t.noMatchesHint)}${peoplePagination(kind,params,data,t.peoplePages)}
     ${note(kind==='people'?t.directoryScope:t.historyHint)}`;
 }
@@ -376,7 +445,7 @@ function activityToolbar(params, data, includeHorses = false) {
 function activityTable(rows, params, {horse = false, preview = false, role = ''} = {}) {
   const upcoming = params.period==='upcoming';
   const columns = [['date',t.date],...(!horse?[['name',t.horse]]:[]),['track',t.meeting],['number',t.number],['distance',t.distance],...(role==='driver'?[]:[['driver',t.driver]]),...(role==='trainer'?[]:[['trainer',t.trainer]]),...(upcoming?[['status',t.entryStatus]]:[['placing',t.placing],['time',t.kmTime],['prize',t.prize]])];
-  return `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.history)}"><table class="activity-table"><thead><tr>${columns.map(([key,label])=>preview?`<th scope="col">${e(label)}</th>`:sortHeader(key,label,params)).join('')}${preview?'':chevronHeader}</tr></thead><tbody>${rows.map(s=>`<tr ${preview?'':`class="expandable" ${disclosure('horse',s.horse_id,s.data.horseName,s.date)}`} data-entry="${e(JSON.stringify(s.data))}"><td><div class="identity-cell">${e(dateText(s.date))}</div><small>${e(s.race_data?.plannedTime||'')}</small></td>${horse?'':`<td>${link('horse',{id:s.horse_id,returnTo:returnContext(location.hash)},e(s.data.horseName),'horse-name')}</td>`}<td>${link('race',{date:s.date,track:s.track,number:s.race_number,returnTo:returnContext(location.hash)},`${e(s.meeting_data.formattedTrackName||s.city||s.track)}<small>${e(t.race(s.race_number))}${s.data.startType&&s.data.startType!=='TOTO'?` · ${e(t.types[s.data.startType]||s.data.startType)}`:''}</small>`,'horse-name')}${s.meeting_data.canceled?badge(t.canceled,'warning'):''}</td><td class="numeric">${e(s.program_number)}</td><td class="numeric">${e(s.data.distance||t.unknown)}</td>${role==='driver'?'':`<td>${personLink(s.data,'driver')}</td>`}${role==='trainer'?'':`<td>${personLink(s.data,'trainer')}</td>`}<td>${e(s.absent?t.absent:upcoming?t.entered:resultText(s.data,'placing',t.unknown))}</td>${upcoming?'':`<td class="numeric">${e(kilometerTime(s.data,t.unknown))}</td><td class="numeric">${hasResult(s.data)&&s.prize!=null&&s.prize!==''?`${e(s.prize)} €`:t.unknown}</td>`}${preview?'':chevronCell}</tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(upcoming?t.upcoming:t.history)}"><table class="activity-table"><thead><tr>${columns.map(([key,label])=>preview?`<th scope="col">${e(label)}</th>`:sortHeader(key,label,params)).join('')}${preview?'':chevronHeader}</tr></thead><tbody>${rows.map(s=>`<tr ${preview?'':`class="expandable" ${disclosure('horse',s.horse_id,s.data.horseName,s.date)}`} ${preview?'':`data-entry="${e(JSON.stringify(s.data))}"`}><td class="start-date"><div class="identity-cell">${e(dateText(s.date))}</div><small>${e(s.race_data?.plannedTime||'')}</small></td>${horse?'':`<td class="start-horse">${link('horse',{id:s.horse_id,returnTo:returnContext(location.hash)},e(s.data.horseName),'horse-name')}</td>`}<td class="start-track">${link('race',{date:s.date,track:s.track,number:s.race_number,returnTo:returnContext(location.hash)},`${e(s.meeting_data.formattedTrackName||s.city||s.track)}<small>${e(t.race(s.race_number))}${s.data.startType&&s.data.startType!=='TOTO'?` · ${e(t.types[s.data.startType]||s.data.startType)}`:''}</small>`,'horse-name')}${s.meeting_data.canceled?badge(t.canceled,'warning'):''}</td><td class="numeric start-number" data-label="${e(t.number)}">${e(s.program_number)}</td><td class="numeric start-distance">${e(s.data.distance?s.data.distance+' m':t.unknown)}</td>${role==='driver'?'':`<td class="start-driver" data-label="${e(t.driver)}">${personLink(s.data,'driver')}</td>`}${role==='trainer'?'':`<td class="start-trainer" data-label="${e(t.trainer)}">${personLink(s.data,'trainer')}</td>`}<td class="start-place"><span class="place" data-podium="${podiumPlace(s.data)??''}">${e(s.absent?t.absent:upcoming?t.entered:resultText(s.data,'placing',t.unknown))}</span></td>${upcoming?'':`<td class="numeric start-pace" data-label="${e(t.kmTime)}">${e(kilometerTime(s.data,t.unknown))}</td><td class="numeric start-prize">${hasResult(s.data)&&s.prize!=null&&s.prize!==''?`${e(s.prize)} €`:t.unknown}</td>`}${preview?'':chevronCell}</tr>`).join('')}</tbody></table></div>`;
 }
 
 function linkedHorseTable(rows, params, sortable = false) {
@@ -388,7 +457,7 @@ function activityContent(data, params, horse = false) {
 }
 
 async function personView(params) {
-  const data = await api('activity',{...params,today:localDay(new Date(overview.now))});
+  const data = await api('activity',{...params,today:todayInFinland()});
   const p = data.person, s = data.summary;
   return `${originBack(params.returnTo||route('people',{role:p.role}))}<div class="profile-identity">${photoFigure(data.photo,p.name)}${header(p.name||t.unnamedPerson(p.id),'',e(t[p.role]),profileFollow(p))}</div><div id="save-feedback" role="status"></div>
     <div class="summary-strip"><span>${e(t.inArchive)}</span>${stats([[s.horses,t.horsesLabel],[s.entries,t.startsLabel],[s.results,t.resultsLabel],[s.wins,t.winsLabel]])}</div>
@@ -404,7 +473,7 @@ async function partyView(params) {
   const data = await api('party',params);
   const p = data.party;
   const back = personReturnRoute(params.returnTo,p.role);
-  const labels = {people:t.backPeople,horse:t.backHorse,party:t.backParty,person:t.backPerson,race:t.backRace,calendar:t.backCalendar,saved:t.backSaved};
+  const labels = {analytics:t.backAnalytics,people:t.backPeople,horse:t.backHorse,party:t.backParty,person:t.backPerson,race:t.backRace,calendar:t.backCalendar,saved:t.backSaved};
   return `${link(back.name,back.params,`${icon('back')}${e(labels[back.name])}`,'back-link')}${header(p.name,'',e(t[p.role]),profileFollow(p))}<div id="save-feedback" role="status"></div>${note(t.partyScope + ' ' + t.profileScope)}
     <div class="section-heading"><h2>${e(t.partyHorses)} · ${e(data.total)}</h2></div>
     ${relatedHorseTable(data.horses,route('party',{...params,offset:data.offset}),true)}${peoplePagination('party',params,data,t.peoplePages)}`;
@@ -468,7 +537,7 @@ function followedStarts(rows, role, upcoming) {
       const runner = horse ? e(r.driverName || t.unknown) : link('horse', {id:s.horse_id,returnTo:route('saved')}, e(r.horseName || s.horse_id), 'horse-name');
       const status = s.canceled ? t.canceled : r.absent ? t.absent : '';
       const value = status || (upcoming ? (r.distance ? r.distance + ' m' : t.unknown) : resultText(r,'placing',t.unknown));
-      const details = upcoming || status || !hasResult(r) ? '' : [kilometerTime(r,''), r.price != null && r.price !== '' ? r.price + ' €' : ''].filter(Boolean).join(' · ');
+      const details = upcoming || status || !hasResult(r) ? '' : [kilometerTime(r,''), r.price != null && r.price !== '' ? r.price + '\u00a0€' : ''].filter(Boolean).join(' · ');
       return `<tr><td><time datetime="${e(s.date)}">${e(dateText(s.date))}</time><small>${e(s.time || '')}</small></td><td>${race}<small>${e(t.race(s.race_number))} · ${e(t.number)} ${e(s.program_number)}</small></td><td>${runner}${!horse && role !== 'driver' && r.driverName ? `<small>${e(r.driverName)}</small>` : ''}</td><td><span class="${upcoming ? '' : 'place'}" data-podium="${upcoming || status ? '' : podiumPlace(r) ?? ''}">${e(value)}</span>${details ? `<small>${e(details)}</small>` : ''}</td></tr>`;
     }).join('')}</tbody></table></div>`;
   }
@@ -482,10 +551,11 @@ async function savedView() {
   if (!horses.ids.length && !people.items.length) {
     return intro + empty(t.noSaved, t.noSavedHint, `<div class="follow-actions">${link('horses', {}, e(t.horses), 'button')}${link('people', {}, e(t.people), 'button')}</div>`);
   }
-  const params = new URLSearchParams({today: localDay(new Date(overview.now))});
+  const params = new URLSearchParams({today: todayInFinland()});
   for (const id of horses.ids) params.append('horse', id);
   for (const person of people.items) params.append(person.role, person.id);
   const profiles = await api('followed', params);
+  profiles.sort(compareFollowed);
   const cards = profiles.map(profile => {
     const {role, id, upcoming, recent} = profile;
     const person = people.items.find(p => p.role === role && p.id === id);
@@ -503,7 +573,7 @@ async function horseView(params) {
   const family = params.section==='family';
   const [data, activity] = await Promise.all([
     api('horse',{...params,section:family?'family':'activity'}),
-    family ? null : api('activity',{...params,role:'horse',today:localDay(new Date(overview.now))}),
+    family ? null : api('activity',{...params,role:'horse',today:todayInFinland()}),
   ]);
   const h = data.horse;
   const breed = data.profile?.data.breedFinName||t.breeds[h.breed]||h.breed||t.unknown;
@@ -539,6 +609,8 @@ function bind() {
     if(predictionFilter.reportValidity()) location.hash = route('predictions',values);
   });
   predictionFilter?.addEventListener('input',()=>predictionFilter.elements.to.setCustomValidity(''));
+  const toggle = document.querySelector('.filter-toggle');
+  toggle?.addEventListener('click',()=>toggle.setAttribute('aria-expanded',String(toggle.getAttribute('aria-expanded')!=='true')));
   const calendar = document.querySelector('#calendar-filter');
   calendar?.addEventListener('submit',event=>{
     event.preventDefault();
@@ -568,10 +640,10 @@ function previewHistory(starts) {
 }
 
 async function readPreview(kind, id, before = '') {
-  const key = [kind,id,before,overview.last_fetched_at].join(':');
+  const key = [kind,id,before,todayInFinland(),overview.last_fetched_at].join(':');
   const cached = previewCache.get(key);
   if(cached&&Date.now()-cached.time<30000) return cached.data;
-  const data = await api('preview',{kind,id,today:localDay(new Date(overview.now)),...(before?{before}:{})});
+  const data = await api('preview',{kind,id,today:todayInFinland(),...(before?{before}:{})});
   if(previewCache.size>=80) previewCache.delete(previewCache.keys().next().value);
   previewCache.set(key,{time:Date.now(),data});
   return data;
@@ -608,7 +680,8 @@ async function toggleDetails(row) {
   preview.innerHTML=`<td colspan="${span}"><div role="status">${e(t.loading)}</div></td>`;row.after(preview);
   preview.style.setProperty('--preview-width',`${Math.max(220,row.closest('.table-scroll').clientWidth-34)}px`);
   const {kind,id,before}=row.dataset;
-  const entry=row.dataset.entry?JSON.parse(row.dataset.entry):null;
+  const entry=row.dataset.runner ? currentRace.entries.find(r=>String(r.horseId)===id)
+    : row.dataset.entry ? JSON.parse(row.dataset.entry) : null;
   const roles=entry?['driver','trainer'].filter(role=>personReference(entry,role)):[];
   try {
     const [data,...people]=await Promise.all([readPreview(kind,id,before),...roles.map(role=>readPreview(role,personReference(entry,role).id).catch(()=>null))]);
@@ -661,7 +734,11 @@ app.addEventListener('click',event=>{
         ? togglePerson(localStorage, {id, role, name}).some(p => p.role === role && p.id === id)
         : toggleSaved(localStorage, id).includes(id);
       if(parseRoute(location.hash).name==='saved')render(true);
-      else {save.setAttribute('aria-pressed',String(active));save.textContent=active?t.removeSaved:t.follow;document.querySelector('#save-feedback').textContent=active?t.savedDone:t.savedRemoved;}
+      else {
+        save.setAttribute('aria-pressed',String(active));
+        if (!save.classList.contains('bookmark')) save.textContent=active?t.removeSaved:t.follow;
+        document.querySelector('#save-feedback').textContent=active?t.savedDone:t.savedRemoved;
+      }
     } catch(error){document.querySelector('#save-feedback').textContent=error.message==='limit'?t.savedLimit:t.savedErrorHint;}
     return;
   }
@@ -696,6 +773,7 @@ async function render(focus = false) {
     label: active.textContent,
     region: active.closest('.race-tabs') ? '.race-tabs' : active.closest('.quick-races') ? '.quick-races'
       : active.closest('.pagination') ? '.pagination' : '' };
+  const filtersOpen = document.querySelector('.filter-toggle')?.getAttribute('aria-expanded') === 'true';
   const datesOpen = document.querySelector('.custom-dates')?.open;
   const position = { x: window.scrollX, y: window.scrollY };
   const regions = ['.meeting-browser', '.selected-race', '.meeting-list', '.race-tabs', '#race-table .table-scroll'];
@@ -708,9 +786,17 @@ async function render(focus = false) {
   if (inPlace) main.style.setProperty('--preserved-height', `${Math.max(0, position.y + window.innerHeight - main.offsetTop)}px`);
   document.querySelector('#main').setAttribute('aria-busy', 'true');
   try {
-    const freshOverview = await api('overview');
-    if (turn !== generation) return;
-    overview = freshOverview;
+    // Keep Helsinki time anchored to the server. Refresh lists and coverage
+    // when used, without blocking every search or page change on archive totals.
+    const switchingRace = inPlace && name==='calendar' && params.day && params.course && params.number
+      && ['range','from','to','track','offset'].every(key=>params[key]===renderedRoute.params[key]);
+    if (!overview || (!switchingRace && ['calendar','coverage','predictions','horse','person'].includes(name))) {
+      const freshOverview = await api('overview');
+      if (turn !== generation) return;
+      overview = freshOverview;
+      clockOffset = Date.parse(overview.now) - Date.now();
+    }
+    previewCache.clear();
     const views = { analytics: analyticsView, predictions: predictionResultsView, calendar: calendarView, meeting: meetingView, tracks: tracksView, track: trackView, horses: horsesView, horse: horseView, saved: savedView, coverage: coverageView, people: peopleView, person: personView, party: partyView };
     if (!views[name]) throw Object.assign(new Error('Unknown page'), { status: 404 });
     const content = await views[name](params);
@@ -730,6 +816,7 @@ async function render(focus = false) {
     document.title = `${document.querySelector('h1').textContent} · ${t.brand}`;
     bind();
     if (inPlace) {
+      if (filtersOpen) document.querySelector('.filter-toggle')?.setAttribute('aria-expanded','true');
       const dates = document.querySelector('.custom-dates'); if(dates) dates.open=!!datesOpen;
       for (const {selector,x,y} of scrolls) {
         const el = document.querySelector(selector);
@@ -745,6 +832,17 @@ async function render(focus = false) {
     } else if (focus) {
       document.querySelector('h1').focus({preventScroll:true});
       window.scrollTo(0, 0);
+    }
+    for (const selector of ['.meeting-card.selected','.race-tabs .selected','.main-nav .active']) {
+      const item = document.querySelector(selector);
+      if (!item) continue;
+      const list = item.parentElement;
+      if (list.scrollWidth > list.clientWidth) {
+        if (item.offsetLeft < list.scrollLeft || item.offsetLeft + item.offsetWidth > list.scrollLeft + list.clientWidth)
+          list.scrollLeft = item.offsetLeft;
+      } else if (!inPlace && selector === '.meeting-card.selected') {
+        list.closest('.meeting-browser').scrollTop = item.offsetTop;
+      }
     }
   } catch (error) {
     if (turn !== generation || error.name === 'AbortError') return;

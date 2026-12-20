@@ -48,10 +48,12 @@ class Archive:
     def photo(self, kind, entity_id):
         return photos.get(self.db, kind, entity_id)
 
-    def person_names(self, *, scoped=False):
+    def person_names(self, *, scoped=False, identities=()):
         if scoped and self._person_names is None:
             if self._scoped_names is None:
                 self._scoped_names = ScopedNames(self.db, self.entry_filter())
+            if identities:
+                self._scoped_names.preload(identities)
             return self._scoped_names
         if self._person_names is None:
             token = (self.db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0],
@@ -90,7 +92,9 @@ class Archive:
         result["races"] = races
         result["race_count"] = len(races)
         result["collected_races"] = sum(r["field_fetched_at"] is not None for r in races)
-        result["races_fetched_at"] = (self.head(api.races_path(row["date"], row["track"])) or (None, None))[1]
+        observed = self.db.execute("""SELECT finished_at FROM requests WHERE path=? AND outcome='ok'
+            ORDER BY id DESC LIMIT 1""", (api.races_path(row["date"], row["track"]),)).fetchone()
+        result["races_fetched_at"] = observed[0] if observed else None
         return result
 
     def race_list(self, day, track, compact=False):
@@ -118,7 +122,10 @@ class Archive:
         return list(self.db.execute(query, params))
 
     def overview(self):
-        span = self.db.execute("SELECT min(json_extract(context,'$.date')),max(json_extract(context,'$.date')) FROM jobs WHERE kind='calendar' AND last_success IS NOT NULL").fetchone()
+        span = self.db.execute("""SELECT
+            (SELECT min(json_extract(context,'$.date')) FROM jobs WHERE kind='calendar' AND last_success IS NOT NULL),
+            (SELECT max(json_extract(context,'$.date')) FROM jobs WHERE kind='calendar' AND last_success IS NOT NULL)
+            """).fetchone()
         meetings = self.db.execute('SELECT track,label FROM calendar_tracks ORDER BY date,start_time,track')
         track_names = {}
         meeting_count = 0
@@ -161,18 +168,17 @@ class Archive:
         days = []
         for row in rows:
             day = dict(row)
-            meetings = (self.head(api.calendar_path(day['date'])) or ([], None))[0]
-            day.update(meetings=len(meetings), races=0, fields=0, missing_lists=0)
-            for meeting in meetings:
-                track = str(meeting['trackCode'])
-                races = self.head(api.races_path(day['date'], track))
-                if races is None:
-                    day['missing_lists'] += 1
-                    continue
-                day['races'] += len(races[0])
-                for race in races[0]:
-                    path = api.runners_path(day['date'], track, str(race['startNumber']))
-                    day['fields'] += self.db.execute("SELECT 1 FROM requests WHERE path=? AND outcome='ok' LIMIT 1", (path,)).fetchone() is not None
+            date = day['date']
+            tracks_today = self.db.execute("SELECT track FROM calendar_tracks WHERE date=?", (date,))
+            paths = [api.races_path(date, track) for track, in tracks_today]
+            day['meetings'] = len(paths)
+            day['missing_lists'] = sum(self.db.execute(
+                "SELECT 1 FROM requests WHERE path=? AND outcome='ok' LIMIT 1", (path,)).fetchone() is None
+                for path in paths)
+            day['races'] = self.db.execute("""SELECT count(*) FROM races r WHERE date=?
+                AND NOT EXISTS (SELECT 1 FROM directory_hidden_races h
+                WHERE (h.date,h.track,h.number)=(r.date,r.track,r.number))""", (date,)).fetchone()[0]
+            day['fields'] = self.db.execute('SELECT count(*) FROM report_fields WHERE date=?', (date,)).fetchone()[0]
             days.append(day)
         return {'days': days, 'total': total, 'offset': offset, 'limit': limit}
 
@@ -188,7 +194,10 @@ class Archive:
         race = next((r for r in meeting["races"] if r["number"] == number), None)
         if race is None:
             raise LookupError("Race not found")
-        entries = [self.person_names(scoped=True).entry(json.loads(row[0])) for row in self.db.execute("SELECT data FROM entries WHERE date=? AND track=? AND race_number=? ORDER BY CAST(program_number AS INTEGER),program_number", (day, track, number))]
+        entries = [json.loads(row[0]) for row in self.db.execute("""SELECT data FROM entries
+            WHERE date=? AND track=? AND race_number=?
+            ORDER BY CAST(program_number AS INTEGER),program_number""", (day, track, number))]
+        entries = self.person_names(scoped=True).entries(entries)
         form = {entry['horseId']: self.horse_starts(entry['horseId'], before=day, limit=5)
                 for entry in entries}
         return {**meeting, "race": race, "entries": entries, "form": form,

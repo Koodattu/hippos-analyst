@@ -60,29 +60,48 @@ def leaderboard(archive, params):
     if role not in ROLES or metric not in METRICS or period not in ('all','year','month') or offset < 0:
         raise ValueError('Invalid leaderboard filter')
     group, coverage = records(archive,today,period,role)
-    names = archive.person_names() if group and role != 'horse' else None
+    # Keep one ordering per role. records() replaces the group on every
+    # period, date or observation change, including corrections.
+    cache = archive.browse_cache
+    cached = cache.get(('ranking', role)) if cache is not None else None
+    if cached and cached[0] is group and cached[1] == metric:
+        _, _, eligible, leaders = cached
+    else:
+        eligible, leaders = ranking(group, metric)
+        if cache is not None:
+            cache['ranking', role] = group, metric, eligible, leaders
+    limit = 30
+    offset = min(offset, max(0,(len(eligible)-1)//limit*limit))
+    page = eligible[offset:offset+limit]
+    names = None
+    if group and role != 'horse':
+        identities = {row['id'] for _,row in page} | {row['id'] for row in leaders.values()}
+        names = archive.person_names(scoped=True, identities=identities)
 
     def display(row):
         return {**row,'name':names.resolve(row['id'],row['name']) if names else row['name']}
 
+    rows = [{**display(row), 'rank':rank} for rank,row in page]
+    return dict(rows=rows, total=len(eligible),
+                limit=limit, offset=offset, leaders={key:display(row) for key,row in leaders.items()},
+                coverage=coverage, role=role, metric=metric, period=period, rate_min_starts=RATE_MIN_STARTS)
+
+
+def ranking(group, metric):
     leaders = {}
     for column in ('starts','wins','money'):
         known = [row for row in group if row[column] is not None]
         if known:
             best = max(row[column] for row in known)
             tied = [row for row in known if row[column] == best]
-            leaders[column] = {**display(min(tied,key=lambda r:(browse.name_key(r['name']),r['id']))),
+            leaders[column] = {**min(tied,key=lambda r:(browse.name_key(r['name']),r['id'])),
                                'ties':len(tied)}
     eligible = [row for row in group if row[metric] is not None
                 and (metric != 'rate' or row['starts'] >= RATE_MIN_STARTS)]
     eligible.sort(key=lambda r:(-r[metric],browse.name_key(r['name']),r['id']))
-    limit = 30
-    offset = min(offset, max(0,(len(eligible)-1)//limit*limit))
-    rows = []
-    for index,row in enumerate(eligible[:offset+limit]):
+    ranked = []
+    for index,row in enumerate(eligible):
         if index == 0 or row[metric] != eligible[index-1][metric]:
             rank = index+1
-        if index >= offset:
-            rows.append({**display(row),'rank':rank})
-    return dict(rows=rows, total=len(eligible), limit=limit, offset=offset, leaders=leaders,
-                coverage=coverage, role=role, metric=metric, period=period, rate_min_starts=RATE_MIN_STARTS)
+        ranked.append((rank,row))
+    return ranked, leaders

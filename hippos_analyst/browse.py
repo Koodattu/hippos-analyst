@@ -35,6 +35,46 @@ def options(params):
     return offset, query, today
 
 
+def compact_recent_ids(db, role, identity, today, membership):
+    # Busy subjects have thousands of entries but usually five within a few days.
+    # Bound the date scan for inactive profiles, then fall back to the actor index.
+    order = """ORDER BY f.date DESC,r.planned_time DESC,f.track DESC,
+               CAST(f.race_number AS INTEGER) DESC,CAST(u.program AS INTEGER) DESC LIMIT 5"""
+    races = "CROSS JOIN race_rows r ON (r.date,r.track,r.number)=(f.date,f.track,f.race_number)"
+    if role != 'horse' and db.execute("""SELECT 1 FROM directory_activity
+            WHERE role=? AND id=? AND entries>500""", (role,identity)).fetchone():
+        ids = db.execute(f"""SELECT u.id FROM fields f CROSS JOIN runners u {races}
+            WHERE f.date>=date(?,'-14 days') AND f.date<? AND u.field=f.id AND {membership}
+            AND u.{role} IN (SELECT id FROM actors WHERE identity=?) {order}""",
+            (today,today,identity)).fetchall()
+        if len(ids) == 5:
+            return ids
+    return db.execute(f"""SELECT u.id FROM actors a JOIN runners u ON u.{role}=a.id
+        JOIN fields f ON f.id=u.field {races}
+        WHERE a.identity=? AND f.date<? AND {membership} {order}""", (identity,today))
+
+
+def followed_rows(db, cursor, names, compact):
+    # Fetch each compressed block once per batch. Only the selected positions
+    # cross into name resolution, without re-encoding entire runners in SQLite.
+    while rows := cursor.fetchmany(256):
+        if compact:
+            ids = {row['block_id'] for row in rows if row['block_id'] is not None}
+            blocks = dict(db.execute('SELECT id,payload FROM blocks WHERE id IN (SELECT value FROM json_each(?))',
+                                     (json.dumps(list(ids)),))) if ids else {}
+            entries = []
+            for row in rows:
+                blob = blocks[row['block_id']] if row['block_id'] is not None else None
+                body = row['body']
+                field = body if blob is None else packing.decode_field(blob, int(body))
+                if isinstance(field, str):
+                    field = json.loads(field)
+                entries.append(field[row['pos']].copy())
+        else:
+            entries = [json.loads(row['data']) for row in rows]
+        yield from zip(rows, names.entries(entries))
+
+
 def followed_activity(archive, params, today):
     """One snapshot for all followed profiles, including horses linked by current party records."""
     groups = {}
@@ -48,8 +88,7 @@ def followed_activity(archive, params, today):
         raise ValueError('Too many followed profiles')
     if not groups:
         return []
-    # Broad watchlists can include hundreds of other drivers and trainers.
-    names = archive.person_names(scoped=len(groups) <= 5)
+    names = archive.person_names(scoped=True)
     db = archive.db
     for horse in db.execute('SELECT id,name FROM horses WHERE id IN (SELECT value FROM json_each(?))',
                             (json.dumps(list(horses)),)):
@@ -57,29 +96,42 @@ def followed_activity(archive, params, today):
     parties = {}
     for role in ('owner', 'breeder'):
         keys = [identity for kind, identity in groups if kind == role]
+        if not keys:
+            continue
         for row in db.execute('SELECT horse_id,party_key,label FROM horse_parties WHERE role=? '
                               'AND party_key IN (SELECT value FROM json_each(?))', (role,json.dumps(keys))):
             key = (role, row['party_key'])
             groups[key]['name'] = row['label']
             parties.setdefault(row['horse_id'], []).append(key)
 
-    source, args, filters = visible(archive,rowids=True), [], []
+    args, filters = [], []
     # Keep only the latest five past starts for each followed subject. All future
     # fields are still classified individually (including already settled races).
     compact = packing.enabled(db)
     races, planned = ('race_rows', 'r.planned_time') if compact else ('races', "json_extract(r.data,'$.plannedTime')")
     recent = set()
+    if compact:
+        membership = directory_index.entry_filter(db, 'u.id')
+        source = f"""WITH visible AS (
+            SELECT f.date,f.track,f.race_number,u.program AS program_number,h.identity AS horse_id,
+                u.id AS entry_id,u.pos,s.body,s.block_id,result_known(u.absent,u.placing,u.dq) AS result_known
+            FROM runners u JOIN fields f ON f.id=u.field JOIN snapshot_rows s ON s.id=f.id
+            JOIN actors h ON h.id=u.horse WHERE {membership}) """
+    else:
+        source = visible(archive,rowids=True)
     subjects = {'horse': horses.union(parties)}
     for role in ('driver','trainer'):
         subjects[role] = [identity for kind,identity in groups if kind == role]
     for role, identities in subjects.items():
-        if not identities and role != 'horse':
+        if not identities:
             continue
         args.append(json.dumps(list(identities)))
         if compact:
             filters.append(f"u.{role} IN (SELECT id FROM actors WHERE identity IN (SELECT value FROM json_each(?)))")
-        else:
-            filters.append(f"{packing.identity(db, role, 'v.')} IN (SELECT value FROM json_each(?))")
+            for identity in identities:
+                recent.update(row[0] for row in compact_recent_ids(db, role, identity, today, membership))
+            continue
+        filters.append(f"{packing.identity(db, role, 'v.')} IN (SELECT value FROM json_each(?))")
         column = packing.identity(db, role, 'e.')
         for identity in identities:
             recent.update(row[0] for row in db.execute(source + f"""SELECT e.entry_id FROM visible e
@@ -88,6 +140,8 @@ def followed_activity(archive, params, today):
                 ORDER BY e.date DESC,{planned} DESC,e.track DESC,
                          CAST(e.race_number AS INTEGER) DESC,CAST(e.program_number AS INTEGER) DESC LIMIT 5""",
                 (identity,today)))
+    if not filters:
+        return list(groups.values())
     if compact:
         # Drive from the date index even for mixed horse/person lists. Starting
         # at the entries view makes SQLite scan the entire runner history.
@@ -104,12 +158,10 @@ def followed_activity(archive, params, today):
         WHERE """ + membership + """
         ORDER BY v.date DESC,time DESC,v.track DESC,CAST(v.race_number AS INTEGER) DESC,
                  CAST(v.program_number AS INTEGER) DESC"""
-    dq = 'dq' if compact else "json_extract(data,'$.disqualifiedCode')"
     settled_today = {tuple(row) for row in db.execute(
-        f"""SELECT DISTINCT track,race_number FROM entries WHERE date=?
-           AND result_known(absent,placing,{dq})""", (today,))}
-    for row in db.execute(query, [today,*args,json.dumps(sorted(recent))]):
-        entry = json.loads(row['data'])
+        'SELECT track,number FROM report_fields WHERE date=? AND has_results=1', (today,))}
+    cursor = db.execute(query, [today,*args,json.dumps(sorted(recent))])
+    for row, entry in followed_rows(db, cursor, names, compact):
         keys = [('horse', row['horse_id']), ('driver', str(entry.get('driverId'))),
                 ('trainer', str(entry.get('trainerId'))), *parties.get(row['horse_id'], [])]
         upcoming = (row['date'] >= today and not row['result_known'] and
@@ -118,7 +170,6 @@ def followed_activity(archive, params, today):
                    and (upcoming or len(groups[key]['recent']) < 5)]
         if not buckets:
             continue
-        entry = names.entry(entry)
         start = {k: row[k] for k in ('date','track','race_number','time','horse_id','program_number','canceled')}
         start['venue'] = row['venue'] or row['city'] or row['track']
         start['data'] = {k: entry[k] for k in ('horseName','driverName','trainerName','distance','placing',
@@ -216,9 +267,12 @@ def directory_records(archive, kind, today):
                 row['source_name'] = row['name']
                 row['name'] = names.resolve(row['id'], row['name'])
     records.sort(key=lambda row:(name_key(row['name']),row.get('role',''),row['id']))
+    search = [((row['name'] or '').casefold(), (row.get('source_name') or '').casefold()) for row in records]
+    breeds = sorted({row['breed'] for row in records if row.get('breed')})
+    result = records, search, breeds
     if archive.browse_cache is not None:
-        archive.browse_cache[kind] = (token,records)
-    return records
+        archive.browse_cache[kind] = (token,result)
+    return result
 
 
 def directory(archive, kind, params):
@@ -239,11 +293,12 @@ def directory(archive, kind, params):
     direction = params.get('dir') or 'asc'
     if sort and sort not in columns or direction not in ('asc','desc'):
         raise ValueError('Invalid sort')
-    records = directory_records(archive,kind,today)
+    records, search, breeds = directory_records(archive,kind,today)
     term = query.casefold()
+    rows = [row for row, (name, source) in zip(records,search)
+            if term in name or term in source] if term else records
+
     def matches(row):
-        if term not in (row['name'] or '').casefold() and term not in (row.get('source_name') or '').casefold():
-            return False
         if kind=='horses':
             if any(params.get(key) and params[key] != row[key] for key in ('breed','gender')):
                 return False
@@ -253,7 +308,9 @@ def directory(archive, kind, params):
                 return False
             return params.get('upcoming')!='1' or row['next_date'] is not None
         return (role=='all' or row['role']==role) and (activity_filter not in ('past','upcoming') or row['last_date' if activity_filter=='past' else 'next_date'] is not None)
-    rows = [row for row in records if matches(row)]
+    if (ages or params.get('breed') or params.get('gender') or params.get('upcoming') == '1'
+            or role != 'all' or activity_filter in ('past','upcoming')):
+        rows = [row for row in rows if matches(row)]
     if sort:
         present = [row for row in rows if row[sort] is not None]
         missing = [row for row in rows if row[sort] is None]
@@ -263,7 +320,7 @@ def directory(archive, kind, params):
     offset = min(offset,max(0,(total-1)//30*30))
     result = {'rows':rows[offset:offset+30],'total':total,'offset':offset,'limit':30}
     if kind=='horses':
-        result['breeds'] = sorted({row['breed'] for row in records if row['breed']})
+        result['breeds'] = breeds
     return result
 
 

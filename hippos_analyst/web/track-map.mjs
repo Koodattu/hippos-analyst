@@ -92,7 +92,9 @@ export function trackMap(tracks, returnTo) {
   }).join(' ')+' Z').join(' ');
   return `<aside class="track-map-panel" aria-labelledby="track-map-heading">
     <div class="track-map-heading"><h1 id="track-map-heading">${e(t.tracks)}</h1><span>${e(t.trackCount(tracks.length))}</span></div>
-    <svg class="finland-map" viewBox="0 8 512 834" role="group" aria-labelledby="track-map-heading">
+    <details class="map-disclosure" ${typeof window === 'undefined' || window.innerWidth > 760 ? 'open' : ''}>
+    <summary>${e(t.mapToggle)}</summary>
+    <svg class="finland-map"  viewBox="0 8 512 834" role="group" aria-labelledby="track-map-heading">
       <path class="finland-outline" d="${outline}" aria-hidden="true"/>
       ${markers.map(point => `<a class="track-map-marker" href="${e(route('track',{id:point.id,returnTo}))}" aria-label="${e(t.mapTrackLabel(point.label,point.name))}">
           <title>${e(point.label)} · ${e(point.name)}</title>
@@ -101,6 +103,6 @@ export function trackMap(tracks, returnTo) {
           <circle class="track-map-dot" cx="${point.x}" cy="${point.y}" r="4"/>
           ${point.labelX != null ? `<text x="${point.labelX}" y="${point.labelY}" dominant-baseline="central">${e(point.label)}</text>` : ''}
         </a>`).join('')}
-    </svg>
+    </svg></details>
   </aside>`;
 }

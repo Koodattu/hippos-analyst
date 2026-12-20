@@ -87,6 +87,11 @@ class PersonNames:
             return candidate
         return original
 
+    def entries(self, entries):
+        for entry in entries:
+            self.entry(entry)
+        return entries
+
     def entry(self, entry):
         # Keep source names available in the response as well as in stored snapshots.
         for role in ('driver', 'trainer'):
@@ -106,10 +111,19 @@ class ScopedNames(PersonNames):
         self.entry_filter = entry_filter
         self.loaded = set()
 
+    def preload(self, identities):
+        keys = {str(key) for key in identities if key not in (None, '', '0', 0)} - self.loaded
+        if keys:
+            self.names.update(PersonNames.from_archive(self.db, self.entry_filter, keys).names)
+            self.loaded.update(keys)
+
+    def entries(self, entries):
+        self.preload(entry.get(key) for entry in entries for key in ('driverId', 'trainerId'))
+        return super().entries(entries)
+
     def resolve(self, identity, original):
         if identity is not None and str(identity) not in ('', '0'):
             key = str(identity)
             if key not in self.loaded:
-                self.names.update(PersonNames.from_archive(self.db, self.entry_filter, {key}).names)
-                self.loaded.add(key)
+                self.preload([key])
         return super().resolve(identity, original)

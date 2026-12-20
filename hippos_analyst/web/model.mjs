@@ -60,7 +60,7 @@ export function horseReturnRoute(returnTo) {
 export function personReturnRoute(returnTo, role) {
   if (typeof returnTo === 'string' && returnTo.startsWith('#/')) {
     const target = parseRoute(returnTo);
-    if (['people', 'person', 'party', 'horse', 'race', 'calendar', 'saved'].includes(target.name)) return target;
+    if (['people', 'person', 'party', 'horse', 'race', 'calendar', 'saved', 'analytics'].includes(target.name)) return target;
   }
   return { name: 'people', params: { role } };
 }
@@ -77,11 +77,16 @@ export function dateRange(params, overview, today) {
 }
 
 export function calendarSelection(meetings, params, today) {
+  const waiting = race => race.entry_count > 0 && !race.has_results;
   const meeting = meetings.find(m => m.date === params.day && m.track === params.course)
+    || meetings.find(m => m.date === today && !m.canceled && m.races.some(waiting))
+    || meetings.find(m => m.date >= today && !m.canceled)
     || meetings.find(m => m.date >= today)
     || meetings.at(-1);
   if (!meeting) return null;
-  const race = meeting.races.find(r => r.number === params.number) || meeting.races[0];
+  const race = meeting.races.find(r => r.number === params.number)
+    || (meeting.date === today && !params.number && meeting.races.find(waiting))
+    || meeting.races[0];
   return { meeting, number: race?.number };
 }
 
@@ -149,6 +154,8 @@ export function runnerPrediction(entry, prediction) {
   return runner && Number.isFinite(runner.probability) && runner.probability >= 0 && runner.probability <= 1 ? runner : null;
 }
 
+const collator = new Intl.Collator('fi', { numeric: true, sensitivity: 'base' });
+
 export function orderEntries(entries, order, form = {}, toto = null, prediction = null) {
   const params = typeof order === 'object' ? order : { sort: order === 'result' ? 'placing' : 'number', dir: 'asc' };
   const resultNumber = (entry, key) => hasResult(entry) ? numericValue(entry[key]) : null;
@@ -164,7 +171,6 @@ export function orderEntries(entries, order, form = {}, toto = null, prediction 
     form: entry => { const r = form[entry.horseId]?.[0]?.data; return r ? placingNumber(r) : null; },
   };
   const value = fields[params.sort] || fields.number;
-  const collator = new Intl.Collator('fi', { numeric: true, sensitivity: 'base' });
   return [...entries].sort((a, b) => {
     const x = value(a), y = value(b);
     const compared = x == null || y == null ? Number(x == null) - Number(y == null)
@@ -231,4 +237,16 @@ export function runnerMarket(entry, toto) {
 export function equipmentCodes(entry) {
   const yesNo = value => value === 'K' ? true : value === 'E' ? false : null;
   return { front:yesNo(entry.shoesFront), rear:yesNo(entry.shoesBack), american:yesNo(entry.americanSulkyKEX) };
+}
+
+// Upcoming lists arrive in time order. A scratched or cancelled entry
+// does not move a profile ahead of an active start.
+function firstActive(profile) {
+  return profile.upcoming.find(row => !row.canceled && !row.data.absent);
+}
+
+export function compareFollowed(a,b) {
+  const x = firstActive(a), y = firstActive(b);
+  if (!x || !y) return Number(!x) - Number(!y);
+  return x.date.localeCompare(y.date) || (x.time || '99').localeCompare(y.time || '99');
 }

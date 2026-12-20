@@ -1,6 +1,6 @@
 import { loadSaved, toggleSaved, loadPeople, togglePerson } from '../hippos_analyst/web/saved.mjs';
 import { personReference, personReturnRoute, returnContext, sameView } from '../hippos_analyst/web/model.mjs';
-import { showRaceDistance, podiumPlace } from '../hippos_analyst/web/model.mjs';
+import { showRaceDistance, podiumPlace, compareFollowed } from '../hippos_analyst/web/model.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { coverageState, hasResult, isWinner, historyStats, resultText, kilometerTime, splitStarts, orderEntries, localDay, addDays, route, parseRoute, dateRange, escapeHtml, calendarSelection, calendarParams, calendarPage, raceOrder, withRaceOrder, horseReturnRoute } from '../hippos_analyst/web/model.mjs';
@@ -367,4 +367,31 @@ test('prediction identity, scratches, unavailable states and probability sorting
   assert.equal(runnerPrediction(entries[2],prediction),null);
   assert.equal(runnerPrediction(entries[0],{...prediction,status:'changed_field'}),null);
   assert.deepEqual(orderEntries(entries,{sort:'prediction',dir:'desc'},{},null,prediction).map(e=>e.horseId),['2','1','3']);
+});
+
+test('calendar prefers a collected field still awaiting results today, respecting explicit choices', () => {
+  const day = '2026-11-18';
+  const races = [{number:'1',entry_count:9,has_results:true}, {number:'2',entry_count:0},
+    {number:'3',entry_count:8,has_results:false}];
+  const meetings = [{date:day,track:'H',races,canceled:true}, {date:day,track:'T',races}];
+  assert.deepEqual(calendarSelection(meetings,{},day), {meeting:meetings[1],number:'3'});
+  assert.equal(calendarSelection(meetings,{day,course:'H',number:'1'},day).number,'1');
+  assert.equal(calendarSelection(meetings,{day,course:'T',number:'2'},day).number,'2');
+});
+
+test('driver profile return preserves a leaderboard page', () => {
+  assert.deepEqual(personReturnRoute('#/analytics?role=driver&offset=30','driver'),
+    {name:'analytics',params:{role:'driver',offset:'30'}});
+});
+
+test('watchlist order considers active starts, leaving missing times last on their day', () => {
+  const race = {date:'2026-11-18', time:'17:00', data:{}};
+  const cards = [
+    {id:'out',upcoming:[{...race,data:{absent:true}}]},
+    {id:'next',upcoming:[{...race,canceled:true},{...race,date:'2026-11-19'}]},
+    {id:'unknown',upcoming:[{...race,time:null}]},
+    {id:'late',upcoming:[{...race,time:'18:00'}]},
+    {id:'early',upcoming:[race]},
+  ];
+  assert.deepEqual(cards.sort(compareFollowed).map(c=>c.id),['early','late','unknown','next','out']);
 });

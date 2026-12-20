@@ -74,17 +74,15 @@ def directory(archive, params):
     offset = int(params.get('offset', '0'))
     if len(query) > 200 or not 0 <= offset <= 10_000_000:
         raise ValueError('Invalid track search')
-    meetings = {}
-    for meeting in archive.meeting_rows():
-        meetings.setdefault(meeting['track'], []).append(meeting)
+    meetings = {track: (count,next_date) for track,count,next_date in archive.db.execute("""
+        SELECT c.track,count(*),min(CASE WHEN c.date>=? AND NOT coalesce(m.canceled,0) THEN c.date END)
+        FROM calendar_tracks c JOIN meetings m USING(date,track) GROUP BY c.track""", (today,))}
     rows = []
     for row in archive.db.execute('SELECT * FROM tracks'):
         item = profile(row)
         if query not in ' '.join(str(item.get(key) or '') for key in ('name', 'city', 'racing_city', 'code')).casefold():
             continue
-        dates = meetings.get(item['code'], [])
-        item['meeting_count'] = len(dates)
-        item['next_date'] = min((m['date'] for m in dates if m['date'] >= today and not m['canceled']), default=None)
+        item['meeting_count'], item['next_date'] = meetings.get(item['code'], (0,None))
         rows.append(item)
     from .browse import name_key
     rows.sort(key=lambda item: (name_key(item['city']), name_key(item['name']), item['id']))

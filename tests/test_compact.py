@@ -175,6 +175,51 @@ class StorageTests(unittest.TestCase):
         self.save('runners', records[:2])
         self.assertEqual(read('analytics')['rows'][0]['starts'], 2)
 
+    def test_compact_watchlist_busy_trainer_sparse_dates_and_corrections(self):
+        self.switch()
+        for n in range(1, 23):
+            day = f'2026-10-{n:02}'
+            self.save('calendar', [dict(self.meeting, date=day)], day)
+            self.save('races', [dict(self.races[0], date=day, plannedTime='18:00')], day)
+            field = [dict(self.runner, date=day, trainerId='34', trainerName='Rae Trainer',
+                          driverId=str(i), horseId=str(i), programNumber=str(i), placing=str(i))
+                     for i in range(1, 25)]
+            self.save('runners', field, day)
+
+        def watch(today):
+            return server.endpoint(server.Archive(self.db), '/api/followed',
+                                   dict(today=[today], horse=['12'], trainer=['34']))
+
+        for today in ('2026-10-23', '2027-01-01'):
+            horse, trainer = watch(today)
+            self.assertEqual([row['date'] for row in horse['recent']],
+                             [f'2026-10-{n}' for n in range(22,17,-1)])
+            self.assertEqual([row['program_number'] for row in trainer['recent']], ['24','23','22','21','20'])
+            self.assertEqual(trainer['name'], 'Rae Trainer')
+        self.save('calendar', [], '2026-10-22')
+        self.assertEqual(watch('2026-10-23')[1]['recent'][0]['date'], '2026-10-21')
+        self.save('calendar', [dict(self.meeting, date=day)], day)
+        self.save('runners', [dict(field[0], placing='0', absent=True), field[1]], day)
+        trainer = watch(day)[1]
+        self.assertEqual(trainer['upcoming'], [])
+        self.assertTrue(trainer['recent'][1]['data']['absent'])
+
+    def test_leaderboard_cached_order_keeps_ties_across_pages_and_metric_changes(self):
+        self.switch()
+        self.save('races', [dict(self.races[0], status='2', startType='TOTO')])
+        self.save('runners', [dict(self.runner, horseId=str(i), horseName=f'Runner {i:02}',
+                                   programNumber=str(i), placing=str(i), price=str(i)) for i in range(1,33)])
+        cache = {}
+
+        def page(metric, offset=0):
+            return server.endpoint(server.Archive(self.db, cache), '/api/analytics',
+                                   dict(today=[test_server.DAY], metric=[metric], offset=[str(offset)]))['rows']
+
+        self.assertEqual(page('wins')[0]['id'], '1')
+        self.assertEqual([r['rank'] for r in page('wins', 30)], [2,2])
+        self.assertEqual(page('money')[0]['id'], '32')
+        self.assertEqual(page('wins')[0]['id'], '1')
+
     def test_interruption_refuses_overwrite_and_invalid_sources(self):
         self.db.close()
         output = self.path.parent / 'destination'
