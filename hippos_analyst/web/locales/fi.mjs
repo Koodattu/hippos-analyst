@@ -137,6 +137,7 @@ export const fi = {
   archiveTotals: ['Lähtöjä','Lähtömerkintöjä','Hevosia','Ravipäiviä','Ratoja','Ohjastajia','Valmentajia','Profiilikuvia'],
   archiveScope: 'Lähtömerkinnöissä ovat mukana myös poisjäännit. Hevosissa ovat mukana sukutiedoista löytyneet hevoset. Sama henkilö voi olla sekä ohjastaja että valmentaja.',
   knownCoverage: 'Mitä on tallessa?',
+  recentGaps: 'Viimeisimmät puuttuvat kalenteripäivät',
   calendarSpan: 'Päiväkalenterit aikavälillä', listedMeetings: 'Ravipäivien lähtöluettelot',
   listedFields: 'Tunnettujen lähtöjen lähtölistat', reportedResults: 'Lähdöt, joissa on tulosmerkintöjä',
   detailedProfiles: 'Hevoset, joilla on profiilitiedot', missingCount:n=>'Puuttuu '+n,

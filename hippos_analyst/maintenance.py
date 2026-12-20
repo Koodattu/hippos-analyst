@@ -3,13 +3,15 @@
 import calendar
 import json
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from . import api, collector, directory_index, store
 from .prediction_features import scheduled_at
 
 PROFILE_ROOTS_PER_DAY = 100
 PROFILE_SEED_BATCH = 10
+HISTORY_ANCHOR = date(2026, 10, 1)
 
 
 def refresh_interval(offset):
@@ -23,7 +25,7 @@ def seed_history(db):
     if db.execute("SELECT 1 FROM jobs WHERE status='pending' AND kind IN ('calendar','races','runners') "
                   "AND json_extract(context,'$.refresh_after') IS NULL LIMIT 1").fetchone():
         return {'queued': 0, 'reason': 'history_pending'}
-    month = date(2026, 10, 1)
+    month = HISTORY_ANCHOR
     empty = 0
     while True:
         days = [month + timedelta(days=n) for n in range(calendar.monthrange(month.year,month.month)[1])]
@@ -44,6 +46,33 @@ def seed_history(db):
         if empty >= 12:
             return {'queued': 0, 'month': month.strftime('%Y-%m'), 'reason': 'twelve_empty_months'}
         month = (month-timedelta(days=1)).replace(day=1)
+
+
+def recover_calendars(db, today):
+    """Close gaps between backwards history and the rolling refresh window after downtime."""
+    first = HISTORY_ANCHOR + timedelta(days=calendar.monthrange(HISTORY_ANCHOR.year, HISTORY_ANCHOR.month)[1])
+    last = today - timedelta(days=4)
+    if first > last:
+        return 0
+    known = {day: (status, success) for day, status, success in db.execute("""
+        SELECT json_extract(context,'$.date'),status,last_success FROM jobs WHERE kind='calendar'
+        AND json_extract(context,'$.date') BETWEEN ? AND ?""", (first.isoformat(), last.isoformat()))}
+    # Allow at most one month of outstanding calendars in this interval. Use the
+    # history share, so current race-day refreshes retain their normal capacity.
+    remaining = 31 - sum(status == 'pending' for status, _ in known.values())
+    helsinki = ZoneInfo('Europe/Helsinki')
+    queued = 0
+    day = last
+    while day >= first and queued < remaining:
+        key = day.isoformat()
+        status, success = known.get(key, (None, None))
+        if status is None or (status == 'done' and success is not None
+                              and datetime.fromtimestamp(success, helsinki).date() <= day):
+            # A pre-race observation is not a result. Normal discovery refreshes
+            # its descendants once and leaves failed jobs and cooldowns alone.
+            queued += store.enqueue(db, api.calendar_path(key), 'calendar', {'date':key}, 95, refresh=True)
+        day -= timedelta(days=1)
+    return queued
 
 
 def race_day_refresh(db, today, now, daily_budget):
@@ -69,6 +98,7 @@ def prepare(db, today, now, *, paced_budget=None):
     history = seed_history(db)
     if history.get('reason') == 'twelve_empty_months':
         return {'refresh': 0, 'profiles': 0, 'history': history}
+    history['recovered_calendars'] = recover_calendars(db, today)
     refresh = 0
     for offset in range(-3, 8):
         day = (today+timedelta(days=offset)).isoformat()

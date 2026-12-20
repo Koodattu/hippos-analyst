@@ -50,6 +50,46 @@ class MaintenanceTests(unittest.TestCase):
         with self.db: second=maintenance.prepare(self.db,self.today,self.clock())
         self.assertEqual(second['refresh'],0)
 
+    def test_outage_recovers_missing_and_early_days_once_under_history_budget(self):
+        early = self.calendar('2026-11-01', True)
+        late = self.calendar('2026-11-02', True)
+        pending = self.calendar('2026-11-03')
+        # 22:30 UTC is already the following day in Helsinki.
+        self.db.execute("UPDATE jobs SET last_success=unixepoch('2026-11-02 22:30') WHERE path=?", (late,))
+        self.db.execute("UPDATE jobs SET next_attempt=12345 WHERE path=?", (pending,))
+        self.db.commit()
+        plan = maintenance.prepare(self.db, '2026-11-08', self.clock())
+        self.assertEqual(plan['history']['recovered_calendars'], 2)
+        recovered = self.db.execute("SELECT path FROM jobs WHERE status='pending' AND priority=95 "
+                                    "AND json_extract(context,'$.refresh_after') IS NULL ORDER BY path").fetchall()
+        self.assertEqual([r[0] for r in recovered], [early, api.calendar_path('2026-11-04')])
+        self.assertEqual(maintenance.recover_calendars(self.db, date(2026,11,8)), 0)
+        self.assertEqual(self.db.execute("SELECT next_attempt FROM jobs WHERE path=?", (pending,)).fetchone()[0], 12345)
+        self.assertEqual(self.db.execute("SELECT status FROM jobs WHERE path=?", (late,)).fetchone()[0], 'done')
+
+    def test_recovered_calendar_discovers_results_and_stays_done(self):
+        from test_collector import CALENDAR, RACES, RUNNERS, DAY
+        day = '2026-11-01'
+        today = date(2026,11,5)
+        self.clock.now = maintenance.scheduled_at({'date':today.isoformat(),'plannedTime':'12:00'})
+        with self.db:
+            self.assertEqual(maintenance.recover_calendars(self.db, today), 1)
+        replies = iter([CALENDAR, RACES, RUNNERS])
+        def fetch(path):
+            return response(json.loads(json.dumps(next(replies)).replace(DAY, day)))
+        outcome = collector.run(self.db, queue='history', max_requests=4, clock=self.clock,
+                                sleep=self.clock.sleep, fetch=fetch, emit=lambda _:None)
+        self.assertEqual(outcome, 'idle')
+        self.assertEqual(self.db.execute("SELECT has_results FROM report_fields WHERE date=?", (day,)).fetchone()[0], 1)
+        self.assertEqual(maintenance.recover_calendars(self.db, today), 0)
+
+    def test_recovery_caps_outstanding_days_and_preserves_failed_jobs(self):
+        path = self.calendar('2026-12-15')
+        self.db.execute("UPDATE jobs SET status='failed' WHERE path=?", (path,))
+        self.assertEqual(maintenance.recover_calendars(self.db, date(2026,12,20)), 31)
+        self.assertEqual(maintenance.recover_calendars(self.db, date(2026,12,20)), 0)
+        self.assertEqual(self.db.execute("SELECT status FROM jobs WHERE path=?", (path,)).fetchone()[0], 'failed')
+
     def test_pause_failure_and_budget_block_all_scheduling(self):
         self.db.execute("UPDATE control SET paused_reason='HTTP 429'")
         self.assertEqual(maintenance.run(self.db,self.today,clock=self.clock,emit=lambda _:None),'paused')

@@ -38,7 +38,15 @@ def inventory(db, cache=None):
     roles = dict(db.execute('SELECT role,count(*) FROM directory_activity GROUP BY role'))
     totals = {key: sum(y[key] for y in years) for key in ('days','races','fields','entries','results','eligible')}
     span = (date.fromisoformat(years[0]['last']) - date.fromisoformat(years[-1]['first'])).days + 1 if years else 0
-    result = dict(**totals, years=years, span=span, meetings=meetings, tracks=tracks, lists=lists,
+    gaps = []
+    if span > totals['days']:
+        gaps = [dict(first=start, last=end) for start,end in db.execute("""
+            WITH days AS (SELECT json_extract(context,'$.date') AS day FROM jobs
+                          WHERE kind='calendar' AND last_success IS NOT NULL),
+            intervals AS (SELECT day, lag(day) OVER (ORDER BY day) AS previous FROM days)
+            SELECT date(previous,'+1 day'),date(day,'-1 day') FROM intervals
+            WHERE julianday(day)-julianday(previous)>1 ORDER BY day DESC LIMIT 10""")]
+    result = dict(**totals, years=years, span=span, gaps=gaps, meetings=meetings, tracks=tracks, lists=lists,
                   horses=horses, profiles=profiles, photos=photos, roles=roles,
                   updated=db.execute("SELECT max(finished_at) FROM requests WHERE outcome='ok'").fetchone()[0])
     if cache is not None:

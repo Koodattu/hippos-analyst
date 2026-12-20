@@ -298,6 +298,15 @@ October 2025 sample cannot skip intervening months. Pending historical work bloc
 another month's seeds; twelve consecutive observed empty months stop expansion
 for investigation. Profile completion never establishes racing-history coverage.
 
+After an outage, the same history share also covers dates between the October
+2026 backfill and the rolling refresh window. Maintenance queues calendars
+that were missed or last observed before the end of their Helsinki day.
+At most 31 calendar jobs can be outstanding in that interval from this
+recovery step. The ordinary calendar response refreshes listed races and
+fields. A successful observation after the race day ends the recovery for
+that calendar. This does not guarantee a final result for every field.
+Existing pending jobs, cooldowns and failed paths retain their state.
+
 The owner replaced the Windows schedule with a standalone continuous worker on
 2 November 2026. It runs immediately with `--continuous --delay 15 --daily-budget 2000`,
 without a sign-in trigger, OS service or Codex automation. It keeps the shared lock

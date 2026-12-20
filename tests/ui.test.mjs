@@ -283,11 +283,13 @@ test('following people preserves legacy horses and distinguishes roles sharing a
 test('archive distinguishes near-complete coverage from full coverage and paused collection from queued work', () => {
   const data = {days:10,span:10,meetings:1,lists:1,races:100000,fields:99998,results:0,
     profiles:0,horses:0,years:[],entries:0,roles:{},photos:0,tracks:1,eligible:0,
+    gaps:[{first:'2026-12-08',last:'2026-12-15'}],
     pending:{calendar:7},refreshes:1,isolated:[],successes_day:40,new_days_week:100};
   const report = coverageReport(data,{},String);
   assert.match(report,/99,998/);
   assert.match(report,/Puuttuu 2/);
   assert.match(report,/Päiväkalenterit 7/);
+  assert.match(report,/2026-12-08–2026-12-15/);
   assert.match(report,/26 vrk/);
   assert.doesNotMatch(report,/NaN|Infinity|undefined/);
   const stopped = coverageReport({...data,paused:true},{},String);

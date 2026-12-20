@@ -50,6 +50,8 @@ export function coverageReport(data, tracks, dateText) {
     <div class="report-grid">
       <section class="panel"><h2>${e(t.knownCoverage)}</h2>
         ${measure(t.calendarSpan,data.days,data.span,'',true)}
+        ${data.gaps?.length ? `<p>${e(t.recentGaps)} · ${data.gaps.map(gap=>e(gap.first===gap.last
+          ? dateText(gap.first) : dateText(gap.first)+'–'+dateText(gap.last))).join(', ')}</p>` : ''}
         ${measure(t.listedMeetings,data.lists,data.meetings,'',true)}
         ${measure(t.listedFields,data.fields,data.races,'',true)}
         ${measure(t.reportedResults,data.results,data.races,'',true)}

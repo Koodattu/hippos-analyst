@@ -235,6 +235,7 @@ class ArchiveTests(unittest.TestCase):
             return coverage.summary(self.db, cache, now=self.time)
         first = read()
         self.assertEqual((first['span'], first['days'], first['new_days_week']), (3, 2, 2))
+        self.assertEqual(first['gaps'], [dict(first='2026-10-24',last='2026-10-24')])
         self.assertEqual((first['races'], first['fields'], first['results'], first['entries']), (3,1,1,1))
         self.assertEqual(first['roles']['driver'], 1)
         self.assertEqual(first['lists'], 1)
