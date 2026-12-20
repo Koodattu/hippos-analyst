@@ -15,11 +15,12 @@ from urllib.parse import parse_qs
 
 from . import analytics, api, toto, browse, tracks, photos, prediction_store, prediction_results, race_results
 from .person_names import PersonNames, ScopedNames
-from . import directory_index, packing
+from . import coverage, directory_index, packing
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
           "/model.mjs": ("model.mjs", "text/javascript"), "/styles.css": ("styles.css", "text/css"),
+          "/reports.mjs": ("reports.mjs", "text/javascript"),
           "/saved.mjs": ("saved.mjs", "text/javascript"),
           "/photos.mjs": ("photos.mjs", "text/javascript"),
           "/track-map.mjs": ("track-map.mjs", "text/javascript"),
@@ -395,7 +396,7 @@ def endpoint(archive, path, params):
     if path == '/api/predictions/results':
         return prediction_results.evaluate(archive.db, api.iso_date(required(params,'from')),
             api.iso_date(required(params,'to')), flat.get('mode','backtest'),int(flat.get('offset','0')),
-            cache=getattr(archive, 'browse_cache', None))
+            cache=getattr(archive, 'browse_cache', None), recorded=flat.get('scope')=='recorded')
     if path in ('/api/tracks', '/api/track'):
         required(params, 'today')
         if path == '/api/track':
@@ -412,6 +413,8 @@ def endpoint(archive, path, params):
     if path == "/api/overview":
         return archive.overview()
     if path == "/api/coverage":
+        if flat.get('view') == 'summary':
+            return coverage.summary(archive.db, archive.browse_cache)
         return archive.coverage(int(params.get('offset', ['0'])[0]))
     if path == "/api/calendar":
         return archive.calendar(api.iso_date(required(params, "from")), api.iso_date(required(params, "to")),

@@ -3,8 +3,9 @@
 import json
 import math
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
+from datetime import date, timedelta
 
 from . import packing, prediction_features as features, prediction_store, predictions, race_results
 
@@ -42,6 +43,7 @@ def score_field(group, prediction, report):
     market = predictions.market_probs(g)
     market_top = [i for i,p in enumerate(market) if abs(p-max(market))<1e-12] if market else []
     return {'date':group['key'][0], 'track':group['key'][1], 'number':group['key'][2],
+            'favorites':[runner(i) for i in market_top],
             'picks':[runner(i) for i in top], 'winner':runner(winner),
             'winner_rank':1+sum(p>ps[winner]+1e-12 for p in ps),
             'hit_credit':1/len(top) if winner in top else 0,
@@ -86,7 +88,27 @@ def matched_fields(db, saved, start, end, excluded):
         excluded.pop('no_prediction',None)
 
 
-def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None):
+def comparison(rows):
+    """Always compare first picks over exactly the same fields."""
+    return {'races':len(rows), 'model':sum(r['hit_credit'] for r in rows),
+            'market':sum(r['market_credit'] for r in rows)}
+
+
+def timeline(rows):
+    if not rows:
+        return []
+    weekly = (date.fromisoformat(rows[0]['date']) - date.fromisoformat(rows[-1]['date'])).days <= 120
+    periods = defaultdict(list)
+    for row in rows:
+        day = date.fromisoformat(row['date'])
+        first = day - timedelta(days=day.weekday()) if weekly else day.replace(day=1)
+        periods[first].append(row)
+    return [dict(comparison([r for r in group if r['market_credit'] is not None]),
+                 first=first.isoformat(), weekly=weekly, evaluated=len(group))
+            for first,group in sorted(periods.items())]
+
+
+def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, recorded=False):
     if mode not in ('backtest','forecast') or not 0 <= offset <= 10_000_000 or start>end:
         raise ValueError('Invalid prediction evaluation filter')
     filename = archive_db.execute('PRAGMA database_list').fetchone()[2]
@@ -104,7 +126,7 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None):
         if cache is not None and packing.enabled(db):
             # Both watermarks are read in the transactions that supply the rows.
             # Forecast freshness checks do not change historical scoring.
-            token = (start, end, model['id'], model['report'],
+            token = (start, end, recorded, model['id'], model['report'],
                      db.execute('SELECT max(id) FROM prediction_rows').fetchone()[0],
                      archive_db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0])
             cached = cache.get(('results', mode))
@@ -114,6 +136,16 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None):
             cache = None
         report=json.loads(model['report'])
         result.update(model_id=model['id'],fit_cutoff=fitting_cutoff(report))
+        # Multiple revisions of a prediction count as one race in each mode.
+        source = 'prediction_keys' if packing.enabled(db) else 'predictions'
+        result['inventory'] = {kind:dict(first=first,last=last,races=count)
+            for kind,first,last,count in db.execute(f"""SELECT mode,min(date),max(date),count(*) FROM (
+                SELECT mode,date,track,number FROM {source} WHERE model_id=? GROUP BY date,track,number,mode
+            ) GROUP BY mode""", (model['id'],))}
+        if recorded and mode in result['inventory']:
+            span = result['inventory'][mode]
+            start, end = span['first'], span['last']
+            result.update({'from':start, 'to':end})
         saved={}
         for row in db.execute('''SELECT * FROM predictions WHERE id IN (
             SELECT max(id) FROM predictions WHERE model_id=? AND mode=? AND date BETWEEN ? AND ?
@@ -132,6 +164,9 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None):
     rows.sort(key=lambda r:(r['date'],r['track'],int(r['number'])),reverse=True)
     market_rows=[r for r in rows if r['market_credit'] is not None]
     summary={'eligible':eligible, 'evaluated':len(rows), 'unscored':eligible-len(rows),
+             'saved':len(saved), 'comparison':comparison(market_rows), 'timeline':timeline(rows),
+             'ranks':[sum(r['winner_rank']==rank for r in rows) for rank in (1,2,3)]
+                     + [sum(r['winner_rank']>3 for r in rows)],
              'hits':sum(r['hit_credit'] for r in rows),
              'hit_rate':sum(r['hit_credit'] for r in rows)/len(rows) if rows else None,
              'log_loss':sum(r['log_loss'] for r in rows)/len(rows) if rows else None,
@@ -140,6 +175,9 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None):
              'market_hit_rate':sum(r['market_credit'] for r in market_rows)/len(market_rows) if market_rows else None,
              'market_log_loss':sum(r['market_log_loss'] for r in market_rows)/len(market_rows) if market_rows else None,
              'model_market_log_loss':sum(r['log_loss'] for r in market_rows)/len(market_rows) if market_rows else None}
+    if archive_db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_fields'").fetchone():
+        summary['after_fit'] = archive_db.execute("""SELECT count(*) FROM report_fields
+            WHERE date>? AND exclusion IS NULL""", (result['fit_cutoff'],)).fetchone()[0]
     result.update(total=len(rows), summary=summary, excluded=dict(excluded))
     if cache is not None and len(rows) <= 1500:
         cache['results', mode] = token, result, rows

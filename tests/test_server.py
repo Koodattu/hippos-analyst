@@ -225,6 +225,34 @@ class ArchiveTests(unittest.TestCase):
             with self.subTest(params=params), self.assertRaises(ValueError):
                 endpoint(Archive(self.db), path, params)
 
+    def test_inventory_separates_refreshes_isolated_failures_and_disappearing_races(self):
+        from hippos_analyst import coverage
+        self.save('runners', [dict(self.runner, placing='1', driverId='8')])
+        self.save('calendar', [self.meeting])
+        self.save('calendar', [], day='2026-10-25')
+        cache = {}
+        def read():
+            return coverage.summary(self.db, cache, now=self.time)
+        first = read()
+        self.assertEqual((first['span'], first['days'], first['new_days_week']), (3, 2, 2))
+        self.assertEqual((first['races'], first['fields'], first['results'], first['entries']), (3,1,1,1))
+        self.assertEqual(first['roles']['driver'], 1)
+        self.assertEqual(first['lists'], 1)
+        self.assertEqual(first['years'][0]['entries'], 1)
+        self.db.execute("UPDATE jobs SET status='pending' WHERE kind='calendar'")
+        self.db.execute("UPDATE jobs SET status='failed',last_error=? WHERE path=?",
+                        (store.ISOLATED_DUPLICATE_ERROR, api.runners_path(DAY,'H','2')))
+        self.db.execute("UPDATE jobs SET status='failed',last_error='private' WHERE path=?",
+                        (api.runners_path(DAY,'H','10'),))
+        updated = read()
+        # Refreshing the calendar also queued a refresh of its race list.
+        self.assertEqual((updated['refreshes'], updated['pending']), (3, {'calendar':2,'races':1}))
+        self.assertEqual((updated['blocking'],updated['isolated_count']), (1,1))
+        self.assertTrue(updated['isolated'][0]['duplicate'])
+        self.assertNotIn('private', json.dumps(updated))
+        self.save('calendar', [])
+        self.assertEqual((read()['races'], read()['fields'], read()['entries']), (0,0,0))
+
     def test_coverage_distinguishes_missing_empty_partial_and_complete_days(self):
         self.save('runners', [self.runner])
         empty_day = '2026-10-24'

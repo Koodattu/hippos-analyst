@@ -1,5 +1,6 @@
 import { loadSaved, toggleSaved, loadPeople, togglePerson } from './saved.mjs';
 import { trackMap } from './track-map.mjs';
+import { coverageReport, predictionReport } from './reports.mjs';
 import { photoFigure, handlePhotoError } from './photos.mjs';
 import { fi as t } from './locales/fi.mjs';
 import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, orderEntries, coverageState, kilometerTime, isWinner, hasResult, resultText, calendarSelection, calendarParams, calendarPage, raceOrder, horseReturnRoute, personReturnRoute, personReference, compareFollowed, returnContext, sameView, runnerPrediction, runnerMarket, equipmentCodes, nextSort, calendarRaceRoute, showRaceDistance, podiumPlace } from './model.mjs';
@@ -129,26 +130,34 @@ async function calendarView(params) {
 
 async function predictionResultsView(params) {
   const today = todayInFinland();
-  const filters = {from:params.from || addDays(today,-30),to:params.to || today,mode:params.mode || 'backtest'};
-  const data = await api('predictions/results',{...filters,offset:params.offset || '0'});
+  const filters = {from:params.from || addDays(today,-30),to:params.to || today,mode:params.mode || (params.from || params.to ? 'backtest' : 'forecast')};
+  const scope = params.from || params.to ? {} : {scope:'recorded'};
+  const data = await api('predictions/results',{...filters,...scope,offset:params.offset || '0'});
+  filters.from = data.from;
+  filters.to = data.to;
   const summary = data.summary;
   const probability = value => value == null ? t.unknown : percent(value);
   const decimal = oddsText;
   const horse = runner => link('horse',{id:runner.id,returnTo:returnContext(location.hash)},e(runner.name));
   return `${header(t.predictionResults,'')}
     <form id="prediction-filter" class="filters"><label>${e(t.from)}<input name="from" type="date" value="${e(filters.from)}" required></label><label>${e(t.to)}<input name="to" type="date" value="${e(filters.to)}" required></label><label>${e(t.predictionMode)}<select name="mode"><option value="backtest" ${filters.mode==='backtest'?'selected':''}>${e(t.predictionBacktest)}</option><option value="forecast" ${filters.mode==='forecast'?'selected':''}>${e(t.forecastMode)}</option></select></label><button class="button primary">${e(t.apply)}</button></form>
-    <div class="summary-strip">${stats([[summary.evaluated||0,t.predictionEvaluated],[probability(summary.hit_rate),t.predictionHitRate],[probability(summary.market_hit_rate),t.predictionMarketRate],[summary.unscored||0,t.predictionUnscored]])}</div>
     <p class="prediction-note">${e(filters.mode==='backtest'?t.predictionRetrospective:t.predictionProspective)} ${data.fit_cutoff?e(t.predictionCutoff(dateText(data.fit_cutoff))):''}</p>
-    ${data.rows.length?`<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.predictionResults)}"><table class="prediction-results-table"><thead><tr>${[t.date,t.meeting,t.predictionPick,t.winProbability,t.modelOdds,t.predictionWinner,t.predictionOutcome].map(label=>`<th scope="col">${e(label)}</th>`).join('')}</tr></thead><tbody>${data.rows.map(row=>`<tr><td>${e(dateText(row.date))}</td><td>${link('race',{date:row.date,track:row.track,number:row.number,sort:'prediction',dir:'desc',returnTo:returnContext(location.hash)},`${e(overview.tracks[row.track]||row.track)}<small>${e(t.race(row.number))}</small>`)}</td><td data-label="${e(t.predictionPick)}">${row.picks.map(horse).join('<br>')}</td><td class="numeric">${e(probability(row.picks[0].probability))}</td><td class="numeric" data-label="${e(t.modelOdds)}">${e(decimal(row.picks[0].model_odds))}</td><td data-label="${e(t.predictionWinner)}">${horse(row.winner)}<small>${e(probability(row.winner.probability))} · ${e(t.predictionRank(row.winner_rank))}</small></td><td>${badge(row.hit_credit===1?t.predictionHit:row.hit_credit>0?t.predictionTie:t.predictionMiss,row.hit_credit>0?'success':'')}</td></tr>`).join('')}</tbody></table></div>${peoplePagination('predictions',filters,data,t.predictionResults)}`:empty(t.predictionNoResults,t.predictionNoResultsHint)}
-    <details class="prediction-note"><summary>${e(t.predictionMetrics)}</summary><p>${e(t.predictionMetricText(decimal(summary.log_loss),decimal(summary.brier),decimal(summary.market_log_loss),summary.market_races||0))}</p><p>${e(t.predictionOddsMeaning)}</p></details>
-    ${Object.keys(data.excluded).length?`<details class="prediction-note"><summary>${e(t.predictionExcluded)}</summary><ul>${Object.entries(data.excluded).map(([key,value])=>`<li>${e(t.predictionReasons[key]||t.unknown)}: ${e(value)}</li>`).join('')}</ul></details>`:''}`;
+    ${predictionReport(data,dateText)}
+    ${data.rows.length?`<h2 class="results-heading">${e(t.predictionRows)}</h2><div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.predictionResults)}"><table class="prediction-results-table"><thead><tr>${[t.date,t.meeting,t.predictionPick,t.winProbability,t.modelOdds,t.predictionWinner,t.predictionOutcome,t.favorite].map(label=>`<th scope="col">${e(label)}</th>`).join('')}</tr></thead><tbody>${data.rows.map(row=>`<tr><td>${e(dateText(row.date))}</td><td>${link('race',{date:row.date,track:row.track,number:row.number,sort:'prediction',dir:'desc',returnTo:returnContext(location.hash)},`${e(overview.tracks[row.track]||row.track)}<small>${e(t.race(row.number))}</small>`)}</td><td data-label="${e(t.predictionPick)}">${row.picks.map(horse).join('<br>')}</td><td class="numeric">${e(probability(row.picks[0].probability))}</td><td class="numeric" data-label="${e(t.modelOdds)}">${e(decimal(row.picks[0].model_odds))}</td><td data-label="${e(t.predictionWinner)}">${horse(row.winner)}<small>${e(probability(row.winner.probability))} · ${e(t.predictionRank(row.winner_rank))}</small></td><td>${badge(row.hit_credit===1?t.predictionHit:row.hit_credit>0?t.predictionTie:t.predictionMiss,row.hit_credit>0?'success':'')}</td><td data-label="${e(t.favorite)}">${row.favorites.map(horse).join('<br>') || e(t.unknown)}</td></tr>`).join('')}</tbody></table></div>${peoplePagination('predictions',filters,data,t.predictionResults)}`:empty(t.predictionNoResults,t.predictionNoResultsHint)}
+    <details class="prediction-note"><summary>${e(t.predictionMetrics)}</summary><p>${e(t.predictionMetricText(decimal(summary.log_loss),decimal(summary.brier),decimal(summary.market_log_loss),summary.market_races||0))}</p><p>${e(t.predictionOddsMeaning)}</p></details>`;
 }
 
 async function coverageView(params) {
-  const data = await api('coverage', { offset: params.offset || '0' });
-  return `${header(t.coverageTitle, t.calendarSummary(...[overview.meeting_count,overview.race_count,overview.horse_count].map(metricFormat.count.format)), '', freshness(overview.last_fetched_at))}
-    <div class="collection-status" role="status">${e(overview.paused ? t.pausedHint : overview.failed ? t.failedHint : t.collectionHint)} ${e(t.queue(overview.pending))}</div>
-    ${note(t.coverageMeaning + " " + t.sourceTime + " " + t.localHint)}${overview.toto?.targets ? `<details class="toto-coverage"><summary>${e(t.totoTitle)}</summary><p>${e(t.totoCount(overview.toto.matched, overview.toto.observations))} · ${e(t.queue(overview.toto.pending))}</p>${overview.toto.unmatched ? `<p>${e(t.totoUnmatched)}: ${overview.toto.unmatched}</p>` : ''}${freshness(overview.toto.last_fetched_at)}</details>` : ''}
+  if (params.offset === undefined) {
+    const data = await api('coverage',{view:'summary'});
+    const period = data.years.length ? dateText(data.years.at(-1).first)+'–'+dateText(data.years[0].last) : t.noCoverage;
+    return `${header(t.coverageTitle,period,'',freshness(data.updated))}
+      ${coverageReport(data,overview.tracks,dateText)}
+      ${overview.toto?.targets ? `<details class="toto-coverage"><summary>${e(t.totoTitle)}</summary><p>${e(t.totoCount(overview.toto.matched, overview.toto.observations))} · ${e(t.queue(overview.toto.pending))}</p>${overview.toto.unmatched ? `<p>${e(t.totoUnmatched)}: ${overview.toto.unmatched}</p>` : ''}${freshness(overview.toto.last_fetched_at)}</details>` : ''}`;
+  }
+  const data = await api('coverage', {offset:params.offset});
+  return `${header(t.dayDetails,'','',link('coverage',{},e(t.toSummary),'button'))}
+    ${note(t.coverageMeaning + " " + t.sourceTime + " " + t.localHint)}
     ${data.days.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.coverageTitle)}"><table class="coverage-table"><thead><tr>${[t.date, t.collectionState, t.meetingHeading, t.racecard, t.calendarUpdated].map(x => `<th scope="col">${e(x)}</th>`).join('')}</tr></thead><tbody>${data.days.map(day => `<tr><td>${link('calendar', {from:day.date,to:day.date}, e(dateText(day.date)))}</td><td>${e(t[coverageState(day)])}${day.status === 'failed' ? `<small>${e(t.failed)}</small>` : day.status === 'pending' && day.fetched_at !== null ? `<small>${e(t.refreshPending)}</small>` : ''}</td><td class="numeric">${day.fetched_at === null ? t.unknown : e(day.meetings)}</td><td>${day.fetched_at === null ? t.unknown : e(t.fields(day.fields, day.races))}${day.missing_lists ? `<small>${e(t.missingLists(day.missing_lists))}</small>` : ''}</td><td>${e(timestamp(day.fetched_at))}</td></tr>`).join('')}</tbody></table></div>` : empty(t.noCoverage, t.noCoverageHint)}
     <div class="pagination">${data.offset ? link('coverage', {offset:Math.max(0,data.offset-data.limit)}, e(t.previous), 'button') : '<span></span>'}<span>${e(t.page(data.total ? data.offset+1 : 0, Math.min(data.offset+data.limit,data.total),data.total))}</span>${data.offset+data.limit<data.total ? link('coverage',{offset:data.offset+data.limit},e(t.next),'button') : '<span></span>'}</div>`;
 }
@@ -764,7 +773,8 @@ async function render(focus = false) {
   if(parseRoute(location.hash).name==='race') history.replaceState(null,'',calendarRaceRoute(parseRoute(location.hash).params));
   const { name, params } = parseRoute(location.hash);
   const nextRoute = { name, params };
-  const inPlace = sameView(renderedRoute, nextRoute);
+  const inPlace = sameView(renderedRoute, nextRoute)
+    && (name !== 'coverage' || ('offset' in params) === ('offset' in renderedRoute.params));
   if (!document.querySelector('#main')) shell(name);
   const main = document.querySelector('#main');
   const active = document.activeElement;

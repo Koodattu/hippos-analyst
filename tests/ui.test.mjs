@@ -1,3 +1,4 @@
+import { coverageReport, predictionReport } from '../hippos_analyst/web/reports.mjs';
 import { loadSaved, toggleSaved, loadPeople, togglePerson } from '../hippos_analyst/web/saved.mjs';
 import { personReference, personReturnRoute, returnContext, sameView } from '../hippos_analyst/web/model.mjs';
 import { showRaceDistance, podiumPlace, compareFollowed } from '../hippos_analyst/web/model.mjs';
@@ -278,6 +279,29 @@ test('following people preserves legacy horses and distinguishes roles sharing a
   assert.deepEqual(loadPeople(storage).items, [trainer, owner, breeder]);
 });
 
+
+test('archive distinguishes near-complete coverage from full coverage and paused collection from queued work', () => {
+  const data = {days:10,span:10,meetings:1,lists:1,races:100000,fields:99998,results:0,
+    profiles:0,horses:0,years:[],entries:0,roles:{},photos:0,tracks:1,eligible:0,
+    pending:{calendar:7},refreshes:1,isolated:[],successes_day:40,new_days_week:100};
+  const report = coverageReport(data,{},String);
+  assert.match(report,/99,998/);
+  assert.match(report,/Puuttuu 2/);
+  assert.match(report,/Päiväkalenterit 7/);
+  assert.match(report,/26 vrk/);
+  assert.doesNotMatch(report,/NaN|Infinity|undefined/);
+  const stopped = coverageReport({...data,paused:true},{},String);
+  assert.match(stopped,/keskeytetty/);
+  assert.doesNotMatch(stopped,/26 vrk/);
+});
+
+test('missing odds leave the overall hit rate visible without inventing a comparison', () => {
+  const report = predictionReport({model_id:'v1',inventory:{},excluded:{no_prediction:1},
+    summary:{saved:2,eligible:3,unscored:1,hits:1,evaluated:2,ranks:[1,1,0,0],comparison:{races:0}}},String);
+  assert.match(report,/50\s*%/);
+  assert.match(report,/kaikkien startanneiden kertoimia/);
+  assert.doesNotMatch(report,/prosenttiyksikköä|NaN|Infinity|undefined/);
+});
 
 test('coverage never calls an empty race list a collected field', () => {
   const day = { fetched_at: 100, meetings: 1, races: 0, fields: 0, missing_lists: 0 };

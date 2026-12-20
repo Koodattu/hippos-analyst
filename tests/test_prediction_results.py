@@ -79,6 +79,35 @@ class ScoringTests(unittest.TestCase):
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_same_race_comparison_excludes_missing_odds_and_splits_favorites(self):
+        fixture = test_server.ArchiveTests()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        day = test_server.DAY
+        fields = [group(day, str(n)) for n in (1,2)]
+        fields[0]['entries'][1]['winOdds'] = '2'
+        fields[1]['entries'][1].pop('winOdds')
+        fixture.save('races', [g['race'] for g in fields])
+        output = persistence.connect(fixture.path)
+        self.addCleanup(output.close)
+        features.build_features(fields)
+        with output:
+            output.execute('INSERT INTO models VALUES(?,?,?,?)', ('v1',1,'unused',json.dumps(report())))
+            for i,g in enumerate(fields):
+                for runner in g['entries']:
+                    runner['horseName'] = 'Horse ' + runner['horseId']
+                fixture.save('runners', g['entries'], number=g['key'][2])
+                persistence.save(output,'v1',g,[.7,.3] if i else [.3,.7],'backtest',1,100,report())
+        data = results.evaluate(fixture.db,'2026-11-01','2026-11-02',recorded=True)
+        self.assertEqual((data['from'],data['to']), (day,day))
+        self.assertEqual(data['inventory']['backtest']['races'], 2)
+        self.assertEqual(data['summary']['comparison'], dict(races=1, model=0, market=.5))
+        self.assertEqual(data['summary']['timeline'][0]['market'], .5)
+        self.assertEqual(data['summary']['timeline'][0]['first'], '2026-10-19')
+        self.assertEqual(data['summary']['ranks'], [1,1,0,0])
+        self.assertEqual(data['summary']['after_fit'], 2)
+        self.assertEqual([len(r['favorites']) for r in data['rows']], [0,2])
+
     def test_indexed_results_follow_field_corrections_and_calendar_membership(self):
         fixture = test_server.ArchiveTests()
         fixture.setUp()
@@ -149,6 +178,9 @@ class EvaluationTests(unittest.TestCase):
                     page=results.evaluate(archive,'2026-08-01','2026-08-01',offset=30)
                     self.assertEqual(page['summary']['evaluated'],35)
                     self.assertEqual(page['summary']['hits'],35)
+                    self.assertEqual(page['summary']['timeline'][0]['races'],35)
+                    self.assertEqual(page['inventory']['backtest']['races'],35)
+                    self.assertEqual(page['inventory']['forecast']['races'],1)
                     self.assertEqual(len(page['rows']),5)
                     self.assertEqual(page['total'],35)
                     forecast=results.evaluate(archive,'2026-08-01','2026-08-01',mode='forecast')
