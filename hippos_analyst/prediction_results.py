@@ -6,12 +6,15 @@ import sqlite3
 from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import date, timedelta
+from pathlib import Path
 
-from . import packing, prediction_features as features, prediction_store, predictions, race_results
+from . import packing, prediction_features as features, prediction_store, predictions, race_results, rolling
 
 
 def fitting_cutoff(report):
     # Tree fitting, early stopping and calibration all learn from labels.
+    if report.get('feature_version') == 4:
+        return report['splits']['train']['end']
     return max(report['splits'][part]['end'] for part in ('train', 'tune', 'calibration'))
 
 
@@ -54,11 +57,11 @@ def score_field(group, prediction, report):
             'mode':body['mode'], 'created_at':body['created_at'], 'fit_cutoff':fitting_cutoff(report)}, None
 
 
-def matched_fields(db, saved, start, end, excluded):
+def matched_fields(db, saved, start, end, excluded, expanded=False):
     # Older read-only archives may not yet have run the report backfill.
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_fields'").fetchone():
         for group in features.iter_groups(db, start, end):
-            reason = features.result_reason(group['race'],group['entries'])
+            reason = rolling.reason(group) if expanded else features.result_reason(group['race'],group['entries'])
             if reason or group['key'] not in saved:
                 excluded[reason or 'no_prediction'] += 1
             else:
@@ -73,6 +76,26 @@ def matched_fields(db, saved, start, end, excluded):
             AND f.number=json_extract(k.value,'$[2]')
         JOIN races r USING(date,track,number) WHERE f.exclusion IS NULL""", (json.dumps(list(saved)),))
     compact = packing.enabled(db)
+    if expanded:
+        # The original report index encodes the narrower v3 eligibility rules.
+        # Recheck only previously unsupported fields within this model's lifetime.
+        for day,track,number,data in db.execute("""SELECT f.date,f.track,f.number,r.data FROM report_fields f
+                JOIN races r USING(date,track,number) WHERE f.date BETWEEN ? AND ? AND f.exclusion='unsupported_type'""",
+                (start,end)):
+            race = json.loads(data)
+            if not rolling.supported(race):
+                continue
+            key = (day,track,number)
+            entries = packing.current_field(db,key) if compact else [json.loads(row[0]) for row in db.execute(
+                'SELECT data FROM entries WHERE date=? AND track=? AND race_number=?',key)]
+            why = features.result_reason(race,entries,check_type=False)
+            excluded['unsupported_type'] -= 1
+            if why or key not in saved:
+                excluded[why or 'no_prediction'] += 1
+            else:
+                yield dict(key=key,race=race,entries=entries,signature=features.signature(race,entries))
+        if not excluded['unsupported_type']:
+            excluded.pop('unsupported_type',None)
     for day,track,number,data in matches:
         key = (day,track,number)
         race = json.loads(data)
@@ -108,7 +131,7 @@ def timeline(rows):
             for first,group in sorted(periods.items())]
 
 
-def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, recorded=False):
+def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, recorded=False, version=None):
     if mode not in ('backtest','forecast') or not 0 <= offset <= 10_000_000 or start>end:
         raise ValueError('Invalid prediction evaluation filter')
     filename = archive_db.execute('PRAGMA database_list').fetchone()[2]
@@ -120,13 +143,28 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, r
     with closing(packing.readonly(path)) as db:
         db.row_factory=sqlite3.Row
         db.execute('BEGIN')
-        model=db.execute('SELECT id,report FROM models ORDER BY created_at DESC LIMIT 1').fetchone()
-        if model is None:
+        models = [json.loads(r[0]) for r in db.execute('SELECT report FROM models ORDER BY created_at DESC')]
+        if not models:
             return result
+        if version:
+            report = next((r for r in models if r['id']==version),None)
+            if not report:
+                raise ValueError('Unknown model')
+        elif mode=='backtest':
+            report = next((r for r in models if r.get('feature_version')!=4),models[0])
+        else:
+            report = models[0]
+        result['versions'] = [dict(id=r['id'],train=r['splits']['train'],version=r.get('feature_version',1))
+                              for r in models]
+        result['simulation'] = next((r['simulation'] for r in models if 'simulation' in r),None)
+        from . import adaptive
+        training = models[0].get('feature_version') == 4
+        validation = (adaptive.today(),adaptive.last_validation(Path(filename),models[0])) if training else None
+        expanded = report.get('feature_version') == 4
         if cache is not None and packing.enabled(db):
             # Both watermarks are read in the transactions that supply the rows.
             # Forecast freshness checks do not change historical scoring.
-            token = (start, end, recorded, model['id'], model['report'],
+            token = (start, end, recorded, validation, report['id'],tuple(r['id'] for r in models),
                      db.execute('SELECT max(id) FROM prediction_rows').fetchone()[0],
                      archive_db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0])
             cached = cache.get(('results', mode))
@@ -134,14 +172,16 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, r
                 return result_page(cached[1], cached[2], offset)
         else:
             cache = None
-        report=json.loads(model['report'])
-        result.update(model_id=model['id'],fit_cutoff=fitting_cutoff(report))
+        result.update(model_id=report['id'],fit_cutoff=fitting_cutoff(report))
+        if training:
+            result['training'] = adaptive.progress(archive_db,Path(filename),models[0])
         # Multiple revisions of a prediction count as one race in each mode.
         source = 'prediction_keys' if packing.enabled(db) else 'predictions'
         result['inventory'] = {kind:dict(first=first,last=last,races=count)
             for kind,first,last,count in db.execute(f"""SELECT mode,min(date),max(date),count(*) FROM (
-                SELECT mode,date,track,number FROM {source} WHERE model_id=? GROUP BY date,track,number,mode
-            ) GROUP BY mode""", (model['id'],))}
+                SELECT mode,date,track,number FROM {source} WHERE date>? AND model_id=? AND mode IN ('forecast','backtest')
+                GROUP BY date,track,number,mode
+            ) GROUP BY mode""", (result['fit_cutoff'] if expanded else '',report['id']))}
         if recorded and mode in result['inventory']:
             span = result['inventory'][mode]
             start, end = span['first'], span['last']
@@ -149,11 +189,13 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, r
         saved={}
         for row in db.execute('''SELECT * FROM predictions WHERE id IN (
             SELECT max(id) FROM predictions WHERE model_id=? AND mode=? AND date BETWEEN ? AND ?
-            GROUP BY date,track,number)''',(model['id'],mode,start,end)):
+            GROUP BY date,track,number)''',(report['id'],mode,start,end)):
             saved[(row['date'],row['track'],row['number'])] = row
     rows,excluded=[],Counter()
     matched=0
-    for group in matched_fields(archive_db,saved,start,end,excluded):
+    if expanded:
+        start = max(start,(date.fromisoformat(result['fit_cutoff'])+timedelta(days=1)).isoformat())
+    for group in matched_fields(archive_db,saved,start,end,excluded,expanded):
         matched+=1
         row,reason=score_field(group,saved[group['key']],report)
         if reason:
@@ -175,7 +217,7 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, r
              'market_hit_rate':sum(r['market_credit'] for r in market_rows)/len(market_rows) if market_rows else None,
              'market_log_loss':sum(r['market_log_loss'] for r in market_rows)/len(market_rows) if market_rows else None,
              'model_market_log_loss':sum(r['log_loss'] for r in market_rows)/len(market_rows) if market_rows else None}
-    if archive_db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_fields'").fetchone():
+    if not expanded and archive_db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_fields'").fetchone():
         summary['after_fit'] = archive_db.execute("""SELECT count(*) FROM report_fields
             WHERE date>? AND exclusion IS NULL""", (result['fit_cutoff'],)).fetchone()[0]
     result.update(total=len(rows), summary=summary, excluded=dict(excluded))

@@ -48,6 +48,8 @@ services:
 
   predictor:
     <<: *runtime
+    cpus: 1.5
+    mem_limit: 2304m
     profiles: [predict]
     image: hippos-analyst-predictor:${HIPPOS_IMAGE_TAG:-local}
     build:

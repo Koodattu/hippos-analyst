@@ -9,7 +9,7 @@ from datetime import date, datetime
 from itertools import groupby
 from zoneinfo import ZoneInfo
 
-from . import api, race_results
+from . import api, packing, race_results
 
 FEATURE_VERSION = 3
 
@@ -60,9 +60,9 @@ def discipline(race):
     return 'monte' if race.get('monte') is True else 'sulky' if race.get('monte') is False else 'unknown'
 
 
-def result_reason(race, entries):
+def result_reason(race, entries, *, check_type=True):
     starters = [e for e in entries if not e.get('absent')]
-    if not supported(race):
+    if check_type and not supported(race):
         return 'unsupported_type'
     if race.get('status') != '2':
         return 'unsettled_status'
@@ -86,10 +86,24 @@ def scheduled_at(race):
 
 def iter_groups(db, start='0001-01-01', end='9999-12-31'):
     """Yield current fields in feature order, reading only visible race snapshots."""
+    compact = packing.enabled(db)
+
     def head(path):
         return db.execute("""SELECT q.id,q.finished_at,s.body FROM requests q
             JOIN snapshots s ON s.id=q.snapshot_id WHERE q.path=? AND q.outcome='ok'
             ORDER BY q.id DESC LIMIT 1""", (path,)).fetchone()
+
+    def runners(path):
+        if not compact:
+            row = head(path)
+            return (row[0], row[1], json.loads(row[2])) if row else None
+        # Avoid serializing a decoded field back to JSON and parsing it again.
+        row = db.execute("""SELECT q.id,q.finished_at,s.body,b.payload FROM requests q
+            JOIN snapshot_rows s ON s.id=q.snapshot_id LEFT JOIN blocks b ON b.id=s.block_id
+            WHERE q.path=? AND q.outcome='ok' ORDER BY q.id DESC LIMIT 1""",(path,)).fetchone()
+        if row:
+            body = row[2] if row[3] is None else packing.decode_field(row[3],int(row[2]))
+            return row[0],row[1],json.loads(body) if isinstance(body,str) else [e.copy() for e in body]
 
     visible = set()
     calendars = db.execute("""SELECT s.body FROM snapshots s JOIN requests q ON s.id=q.snapshot_id
@@ -105,12 +119,12 @@ def iter_groups(db, start='0001-01-01', end='9999-12-31'):
             continue
         for race in sorted(json.loads(race_head['body']), key=lambda r: str(r['startNumber'])):
             key = (day, track, str(race['startNumber']))
-            field = head(api.runners_path(*key))
+            field = runners(api.runners_path(*key))
             if field is None:
                 continue
-            entries = sorted(json.loads(field['body']), key=lambda e: int(e['programNumber']))
+            entries = sorted(field[2], key=lambda e: int(e['programNumber']))
             yield {'key': key, 'race': race, 'entries': entries, 'signature': signature(race, entries),
-                   'field_at': field['finished_at'], 'request_id': field['id']}
+                   'field_at': field[1], 'request_id': field[0]}
 
 
 def read_groups(db):

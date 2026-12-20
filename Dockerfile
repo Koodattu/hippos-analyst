@@ -14,6 +14,10 @@ ADD --checksum=sha256:d1b5d12f57ef72fd43505d9fbc1ea30d93d54ef0f305484c6bbfde8642
 FROM lib-${TARGETARCH} AS model-library
 
 FROM base AS predictor
+COPY --chmod=0444 requirements-ml-lock.txt /app/
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --only-binary=:all: -r requirements-ml-lock.txt
+ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MPLCONFIGDIR=/tmp/matplotlib
 COPY --from=model-library --chmod=0444 /libcatboostmodel.so /opt/libcatboostmodel.so
 ENV HIPPOS_CATBOOST_LIBRARY=/opt/libcatboostmodel.so
 COPY --chmod=u=rwX,go=rX hippos_analyst ./hippos_analyst

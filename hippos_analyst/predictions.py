@@ -107,12 +107,19 @@ def comparison(groups, probabilities):
 
 def forecast_eligible(group, report, now):
     start = features.scheduled_at(group['race'])
-    return (features.supported(group['race']) and group['race'].get('status') == '0'
-            and group['key'][0] > report['splits']['calibration']['end']
+    if report.get('feature_version') == 4:
+        from .rolling import supported
+        cutoff = report['splits']['train']['end']
+    else:
+        supported = features.supported
+        cutoff = report['splits']['calibration']['end']
+    return (supported(group['race']) and group['race'].get('status') == '0'
+            and group['key'][0] > cutoff
             and start is not None and start > now+300
             and group['field_at'] is not None and 0 <= now-group['field_at'] <= 86400
             and 2 <= len(group['starters']) and len({str(e['horseId']) for e in group['entries']}) == len(group['entries'])
-            and not any(str(e.get('placing') or '0') != '0' for e in group['entries']))
+            and not any(str(e.get('placing') or '0') != '0' or e.get('disqualifiedCode')
+                        for e in group['entries']))
 
 
 def selected_inputs(database, select):
@@ -279,16 +286,11 @@ def main():
             parser.error('backtest requires --from/--to and does not support --watch')
         print(json.dumps(backtest(args.db,args.model,args.start.isoformat(),args.end.isoformat()),indent=2))
         return
-    last_token = None
-    while True:
-        with closing(packing.readonly(Path(args.db))) as db:
-            token = race_watermark(db)
-        if token != last_token:
-            print(json.dumps({'created_at': time.time(), 'eligible_forecasts': predict(args.db,args.model)}),flush=True)
-            last_token = token
-        if not args.watch:
-            break
-        time.sleep(60)
+    if args.watch:
+        from .adaptive import watch
+        watch(Path(args.db),args.model)
+    else:
+        print(json.dumps({'created_at':time.time(),'eligible_forecasts':predict(args.db,args.model)}))
 
 
 if __name__ == '__main__':

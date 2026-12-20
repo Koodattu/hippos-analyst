@@ -1,6 +1,7 @@
 **
 !Dockerfile
 !LICENSE
+!requirements-ml-lock.txt
 !hippos_analyst/
 !hippos_analyst/**
 **/__pycache__/

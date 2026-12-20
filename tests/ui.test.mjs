@@ -1,10 +1,24 @@
-import { coverageReport, predictionReport } from '../hippos_analyst/web/reports.mjs';
+import { coverageReport, predictionReport, study } from '../hippos_analyst/web/reports.mjs';
 import { loadSaved, toggleSaved, loadPeople, togglePerson } from '../hippos_analyst/web/saved.mjs';
 import { personReference, personReturnRoute, returnContext, sameView } from '../hippos_analyst/web/model.mjs';
 import { showRaceDistance, podiumPlace, compareFollowed } from '../hippos_analyst/web/model.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { coverageState, hasResult, isWinner, historyStats, resultText, kilometerTime, splitStarts, orderEntries, localDay, addDays, route, parseRoute, dateRange, escapeHtml, calendarSelection, calendarParams, calendarPage, raceOrder, withRaceOrder, horseReturnRoute } from '../hippos_analyst/web/model.mjs';
+
+test('historical study shows unmatched cohorts without inventing market rates', () => {
+  const stats = {hits:3,n:8,model_hits:0,market_hits:0,matched:0};
+  const simulation = {...stats,blocks:[{first:'2020',last:'2021',cutoff:'2019',scored:8}],
+    warmup:500,last_block:stats,groups:{track:{A:stats},year:{2020:stats}}};
+  const data = {simulation,versions:[{id:'one',train:{start:2019,end:2021,races:508,runners:2200}}],
+    training:{since:'2021',races:66,target:500}};
+  const html = study(data,'track',{A:'<bad>'},String);
+  assert.match(html,/&lt;bad&gt;/);
+  assert.match(html,/37,5/);
+  assert.match(html,/66 \/ 500/);
+  assert.doesNotMatch(html,/NaN|undefined|Infinity|<bad>/);
+  assert.match(study(data,'constructor',{},String),/study=year" aria-current/);
+});
 
 test('podium badges identify actual top-three finishes, including ties, but never scratches or result codes', () => {
   for (const place of [1,2,3]) {

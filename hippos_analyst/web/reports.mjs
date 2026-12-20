@@ -67,6 +67,56 @@ export function coverageReport(data, tracks, dateText) {
   </div>`;
 }
 
+export function study(data, split, tracks, dateText) {
+  const active = data.versions?.[0], s = data.simulation;
+  if (!s || !active) return '';
+  const axes = t.studyAxes;
+  const axis = Object.hasOwn(axes,split) ? split : 'year';
+  const display = key => ({breed:t.breeds,track:tracks,type:t.studyKinds,discipline:t.predictionDisciplines})[axis]?.[key]
+    || (axis==='distance' ? key+' m' : key);
+  const items = Object.entries(s.groups[axis]).sort(([a,x],[b,y])=>
+    axis==='year' ? Number(b)-Number(a) : axis==='distance' ? Number(a)-Number(b) : y.n-x.n);
+  const metric = (n,total,cls='') => `<span>${bar(n,total,cls)}${e(ratio(n,total))}</span>`;
+  const block = s.blocks.at(-1), recent = s.last_block;
+  const avg = (loss,n) => n ? count(loss/n) : t.unknown;
+  return `<section class="report study">
+    <dl class="inventory">
+      ${pair(t.studyTrained,active.train.races)}${pair(t.studyReplayed,s.n)}
+      ${pair(t.matchedRaces,s.matched)}${pair(t.studyWarmup,s.warmup)}
+    </dl>
+    <div class="report-grid">
+      <section class="panel"><h2>${e(t.studyMarket)}</h2>
+        ${measure(t.modelPick,s.model_hits,s.matched)}${measure(t.favorite,s.market_hits,s.matched,'market')}
+        ${s.matched ? `<strong>${e(t.scoreGap(points(100*(s.model_hits-s.market_hits)/s.matched)))}</strong>
+        <p>${e(t.studyInterval(...s.groups.interval.map(v=>points(100*v))))}</p>
+        <p>${e(t.studyLoss(avg(s.model_loss,s.matched),avg(s.market_loss,s.matched)))}</p>` : e(t.noMarket)}
+        <p>${e(t.studyOdds)}</p>
+      </section>
+      <section class="panel"><h2>${e(t.studyAll)}</h2>
+        ${measure(t.allModelHits,s.hits,s.n)}
+        <p>${e(t.studySince(dateText(s.blocks[0].first),dateText(block.last),count(s.n-s.matched)))}</p>
+        <h3>${e(t.studyLatest(dateText(block.first),dateText(block.last)))}</h3>
+        ${measure(t.modelPick,recent.model_hits,recent.matched)}${measure(t.favorite,recent.market_hits,recent.matched,'market')}
+      </section>
+    </div>
+    <section class="panel"><h2>${e(t.studyBreakdown)}</h2>
+      <nav class="study-nav" aria-label="${e(t.studyBreakdown)}">${Object.entries(axes).map(([id,label])=>
+        `<a href="#/predictions?study=${id}" ${axis===id?'aria-current="page"':''}>${e(label)}</a>`).join('')}</nav>
+      <div class="study-row chart-header">${[axes[axis],t.studyTotal,t.studyAllRate,t.matchedRaces,t.modelPick,t.favorite].map(x=>`<span>${e(x)}</span>`).join('')}</div>
+      ${items.map(([key,x])=>`<div class="study-row"><b>${e(display(key))}</b><span>${count(x.n)}</span>
+        ${metric(x.hits,x.n)}<span>${count(x.matched)}</span>${metric(x.model_hits,x.matched)}${metric(x.market_hits,x.matched,'market')}</div>`).join('')}
+      <p>${e(t.smallSamples)} ${e(t.studyMissing)}</p>
+    </section>
+    <details class="panel"><summary>${e(t.studyMethod)}</summary>
+      <p>${e(t.studyProtocol)}</p><p>${e(t.studyFeatures)}</p>
+      <p>${e(t.studyVersion(active.id,dateText(active.train.start),dateText(active.train.end),count(active.train.runners)))}</p>
+      <p>${e(t.studyPromotion)}</p>
+      ${data.training ? `<p>${e(t.studyProgress(count(data.training.races),count(data.training.target),dateText(data.training.since)))}</p>` : ''}
+      <dl class="counts">${s.blocks.map(b=>pair(t.studyBlock(dateText(b.first),dateText(b.last),dateText(b.cutoff)),b.scored)).join('')}</dl>
+    </details>
+  </section>`;
+}
+
 function trend(rows,dateText) {
   const weekly = rows[0].weekly;
   const rate = (n,total,cls) => `<span>${bar(n,total,cls)}${e(ratio(n,total))}</span>`;
@@ -88,7 +138,7 @@ export function predictionReport(data,dateText) {
       <b>${e(t.forecastCount(count(span?.races||0)))}</b></a>`;
   }).join('');
   return `<div class="report">
-    <nav class="mode-records" aria-label="${e(t.modelRecords)}">${modes}</nav>
+    ${data.simulation?'':`<nav class="mode-records" aria-label="${e(t.modelRecords)}">${modes}</nav>`}
     <div class="report-grid">
       <section class="panel"><h2>${e(t.matchedPicks)}</h2>
         ${c.races?`${measure(t.modelPick,c.model,c.races)}${measure(t.favorite,c.market,c.races,'market')}

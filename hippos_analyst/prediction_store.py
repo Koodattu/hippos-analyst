@@ -6,8 +6,8 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from . import packing
-from .prediction_features import signature, supported, scheduled_at, result_reason, discipline
+from . import packing, rolling
+from .prediction_features import signature, scheduled_at, result_reason, discipline
 
 
 def path_for(database):
@@ -72,10 +72,10 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
             'field_observed_at': group['field_at'], 'field_request_id': group['request_id'],
             'source_request': source_request, 'scheduled_at': scheduled_at(group['race']),
             'training_end': report['splits']['train']['end'],
-            'calibration_end': report['splits']['calibration']['end'],
+            'calibration_end': report['splits'].get('calibration',report['splits']['train'])['end'],
             'experimental': True, 'test_metrics': report['test'],
             'runners': [{'horse_id': str(e['horseId']), 'number': str(e['programNumber']),
-                         'probability': float(p), 'history_count': int(row[7])}
+                         'probability': float(p), 'history_count': int(row[8 if report.get('feature_version')==4 else 7])}
                         for e, p, row in zip(group['starters'], probabilities, group['x'])]}
     if mode == 'forecast':
         if not db.in_transaction:
@@ -104,9 +104,9 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
 
 
 def read_race(archive_db, race, entries, now=None):
-    if not supported(race):
+    if not rolling.supported(race):
         return {'status': 'unsupported'}
-    if race.get('status') == '2' and result_reason(race,entries) == 'unknown_placing':
+    if race.get('status') == '2' and result_reason(race,entries,check_type=False) == 'unknown_placing':
         return {'status':'unknown_result'}
     filename = archive_db.execute('PRAGMA database_list').fetchone()[2]
     path = path_for(filename) if filename else None
@@ -120,7 +120,19 @@ def read_race(archive_db, race, entries, now=None):
                 LEFT JOIN models m ON m.id=p.model_id
                 WHERE date=? AND track=? AND number=? AND mode=? ORDER BY p.id DESC LIMIT 1'''
             key = (race['date'], str(race['trackCode']), str(race['startNumber']))
-            row = db.execute(lookup, (*key,'forecast')).fetchone() or db.execute(lookup, (*key,'backtest')).fetchone()
+            row = db.execute(lookup, (*key,'forecast')).fetchone()
+            if not row:
+                replay = db.execute("""SELECT signature,body,model_id,created_at FROM predictions
+                    WHERE date=? AND track=? AND number=? AND mode='replay' ORDER BY id DESC LIMIT 1""",key).fetchone()
+                if replay and replay[0] == signature(race,entries):
+                    cutoff,numbers,counts,ps = json.loads(replay[1])
+                    ids = {str(e['programNumber']):str(e['horseId']) for e in entries if not e.get('absent')}
+                    if set(numbers) == set(ids) and cutoff < key[0]:
+                        return dict(status='ready',mode='replay',model_id=replay[2],created_at=replay[3],
+                                    training_end=cutoff,experimental=True,runners=[
+                                        dict(horse_id=ids[n],number=n,history_count=count,probability=p)
+                                        for n,count,p in zip(numbers,counts,ps,strict=True)])
+                row = db.execute(lookup, (*key,'backtest')).fetchone()
             check = None
             if row and db.execute("SELECT 1 FROM sqlite_master WHERE name='forecast_checks'").fetchone():
                 check = db.execute('SELECT checked_at,field_observed_at FROM forecast_checks WHERE prediction_id=?',

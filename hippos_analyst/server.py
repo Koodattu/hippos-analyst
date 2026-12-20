@@ -396,7 +396,8 @@ def endpoint(archive, path, params):
     if path == '/api/predictions/results':
         return prediction_results.evaluate(archive.db, api.iso_date(required(params,'from')),
             api.iso_date(required(params,'to')), flat.get('mode','backtest'),int(flat.get('offset','0')),
-            cache=getattr(archive, 'browse_cache', None), recorded=flat.get('scope')=='recorded')
+            cache=getattr(archive, 'browse_cache', None), recorded=flat.get('scope')=='recorded',
+            version=flat.get('version'))
     if path in ('/api/tracks', '/api/track'):
         required(params, 'today')
         if path == '/api/track':

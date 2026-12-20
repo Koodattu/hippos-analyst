@@ -1,6 +1,6 @@
 import { loadSaved, toggleSaved, loadPeople, togglePerson } from './saved.mjs';
 import { trackMap } from './track-map.mjs';
-import { coverageReport, predictionReport } from './reports.mjs';
+import { coverageReport, predictionReport, study } from './reports.mjs';
 import { photoFigure, handlePhotoError } from './photos.mjs';
 import { fi as t } from './locales/fi.mjs';
 import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, orderEntries, coverageState, kilometerTime, isWinner, hasResult, resultText, calendarSelection, calendarParams, calendarPage, raceOrder, horseReturnRoute, personReturnRoute, personReference, compareFollowed, returnContext, sameView, runnerPrediction, runnerMarket, equipmentCodes, nextSort, calendarRaceRoute, showRaceDistance, podiumPlace } from './model.mjs';
@@ -132,14 +132,24 @@ async function predictionResultsView(params) {
   const today = todayInFinland();
   const filters = {from:params.from || addDays(today,-30),to:params.to || today,mode:params.mode || (params.from || params.to ? 'backtest' : 'forecast')};
   const scope = params.from || params.to ? {} : {scope:'recorded'};
+  if(params.version) filters.version=params.version;
   const data = await api('predictions/results',{...filters,...scope,offset:params.offset || '0'});
+  const replay = data.simulation && !params.mode && !params.from && !params.to && !params.version;
+  const intro = header(t.predictionResults) + (data.simulation ? `<nav class="study-nav report-tabs" aria-label="${e(t.predictionMode)}">
+    ${link('predictions',{},e(t.studyNav),replay?'selected':'')}
+    ${link('predictions',{mode:'forecast'},e(t.forecastMode),!replay&&filters.mode==='forecast'?'selected':'')}
+    ${link('predictions',{mode:'backtest'},e(t.oldTest),!replay&&filters.mode==='backtest'?'selected':'')}
+  </nav>` : '');
+  if (replay) return intro+study(data,params.study,overview.tracks,dateText);
   filters.from = data.from;
   filters.to = data.to;
   const summary = data.summary;
   const probability = value => value == null ? t.unknown : percent(value);
   const decimal = oddsText;
   const horse = runner => link('horse',{id:runner.id,returnTo:returnContext(location.hash)},e(runner.name));
-  return `${header(t.predictionResults,'')}
+  return `${intro}
+    ${data.versions?.length ? `<nav class="study-nav versions" aria-label="${e(t.modelRecords)}">${data.versions.filter(v=>filters.mode==='forecast'||v.version!==4).map(v=>
+      link('predictions',{mode:filters.mode,version:v.id},e(t.versionLabel(v.version,dateText(v.train.end),metricFormat.count.format(v.train.races))),v.id===data.model_id?'selected':'')).join('')}</nav>` : ''}
     <form id="prediction-filter" class="filters"><label>${e(t.from)}<input name="from" type="date" value="${e(filters.from)}" required></label><label>${e(t.to)}<input name="to" type="date" value="${e(filters.to)}" required></label><label>${e(t.predictionMode)}<select name="mode"><option value="backtest" ${filters.mode==='backtest'?'selected':''}>${e(t.predictionBacktest)}</option><option value="forecast" ${filters.mode==='forecast'?'selected':''}>${e(t.forecastMode)}</option></select></label><button class="button primary">${e(t.apply)}</button></form>
     <p class="prediction-note">${e(filters.mode==='backtest'?t.predictionRetrospective:t.predictionProspective)} ${data.fit_cutoff?e(t.predictionCutoff(dateText(data.fit_cutoff))):''}</p>
     ${predictionReport(data,dateText)}
@@ -334,7 +344,8 @@ function raceContext({prediction, race, meeting}) {
     : unavailable[prediction?.status] || t.noPrediction;
   return `<details class="race-context"><summary>${e(label)}${ready ? ' · '+e(timestamp(prediction.created_at)) : ''}</summary>
     ${meeting.name ? `<p class="event-mobile">${e(meeting.name)}</p>` : ''}
-    ${ready ? `<p>${e(t.predictionModel)}. ${prediction.mode==='backtest'?e(t.predictionTestNote):''}</p>` : ''}
+    ${ready ? `<p>${e(t.predictionModel)}. ${prediction.mode!=='forecast'?e(t.predictionTestNote):''}
+      ${prediction.training_end ? e(t.learnedThrough(dateText(prediction.training_end))) : ''}</p>` : ''}
     <p>${e(t.sourceTime)} ${e(t.formHint)} ${e(race.has_results?t.resultHint:t.noResultHint)}</p></details>`;
 }
 
@@ -614,6 +625,8 @@ function bind() {
   predictionFilter?.addEventListener('submit', event => {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(predictionFilter));
+    const {params} = parseRoute(location.hash);
+    if(params.version && params.mode===values.mode) values.version=params.version;
     predictionFilter.elements.to.setCustomValidity(values.to < values.from ? t.invalidRange : '');
     if(predictionFilter.reportValidity()) location.hash = route('predictions',values);
   });

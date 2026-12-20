@@ -7,9 +7,146 @@ Unsupported races, missing forecasts, changed fields and stale inputs are explic
 Historical test predictions are labelled **Historiallinen testi**, never presented
 as forecasts saved before the race. Neither training nor prediction contacts a provider.
 
-## Current model: monté and sulky — 10 November 2026
+## Rolling winner model · 20 December 2026
 
-Active artifact: `data/models/20261110T151025Z-c251a9a4`, feature version **3**.
+**Ennusteet → Koko arkiston testi** shows the frozen historical experiment.
+**Ennen lähtöä** scores actual time-stamped forecasts separately by model.
+**Aiemmat testit** retains older backtests. Racecards prefer a real forecast
+when one exists. A changed field cannot inherit probabilities from another field.
+
+### What the model learned
+
+The initial v4 fit used 88,231 completed races and 900,883 starters from
+23 June 2009 to 19 December 2026 in one snapshot. Collection continues to
+backfill older races. These numbers describe that snapshot, not every race
+ever run. From visible fields with runner data, 10,097 were unsupported, 133
+lacked a single winner, 59 had invalid fields, one had an unknown result code,
+105 were unsettled and 10 otherwise eligible races were on the current day.
+Cancellations and missing fields never enter that input.
+
+One CatBoost QuerySoftMax ranker compares starters within each race, with a
+softmax over the field. The unit of prediction is a win, with fractional credit
+for tied picks. A single winner and at least two starters are required.
+Toto, lunch, local and pony competitions are supported for known categories,
+start methods and disciplines. Trials and schooling races have different goals.
+Unknown results are excluded. Scratches are removed before comparison.
+
+All 44 numeric inputs come from the field or prior days. Horse form, earnings,
+finish strength relative to opponents, gallops, earlier normalized win odds,
+driver and trainer records and their pairings are separated by breed and
+monté versus sulky. Comparable kilometre times also require the same start
+method and distance within 200 metres. Driver and trainer records cover the
+last 100 starts. Pair rates use a smoothed lifetime count for each combination.
+No names or IDs are model inputs. No current result, final odds, running career
+total or observed race-time weather enters a prediction. Day batches prevent
+later races on the same day from leaking into earlier ones.
+
+### Evidence for the choice
+
+The development period was 2022–24 with training through 2021. Every row below
+uses the same 16,243 races. Market comparisons use the same 13,266 complete
+books. Ties split one point. Smaller log loss is better.
+
+| Recipe | Winner credits | Credits on complete books | Mean log loss |
+| --- | ---: | ---: | ---: |
+| Conditional logit | 5,752 | 4,545 | 1.786 |
+| LightGBM binary | 5,965 | 4,683 | 1.761 |
+| LightGBM LambdaRank | 6,061.5 | 4,776 | 1.744 |
+| CatBoost 160 trees, depth 6 | 6,065 | 4,784 | 1.744 |
+| CatBoost 320 trees, depth 7 | 6,104 | 4,798 | 1.731 |
+| CatBoost 300 trees, depth 5 | 6,099 | 4,795 | 1.735 |
+| Same with pairing history | 6,138 | 4,818 | 1.731 |
+| Pairings plus track, season and time | 6,133 | 4,799 | 1.731 |
+| Final win-odds favourite | — | 5,542.5 | — |
+
+Depth 5 kept training costs down for a similar number of correct selections.
+The 160-tree specialist tests won 947 vs 950 for ponies, 238 vs 255 for
+mounted horses, 3,123 vs 3,131 for warmblood sulky and 1,745 vs 1,729 for
+coldblood/Finnhorse sulky. Splitting all groups lost 12 picks overall.
+Pooling with separate histories preserves more examples in small categories.
+
+Removing comparable times, driver history, earnings, previous odds, rating
+or trainer history from binary LightGBM cost respectively 131, 84.5, 61.5,
+48, 11 and 9.5 winner credits. Prior odds helped picks but slightly worsened
+log loss. Adding pairings, venue history, season or time of day and weekday
+individually gained 46, 36, 27 and 43 picks. These effects overlap. The
+CatBoost check favoured just pairings. Changes this small can be noise.
+
+For the [Open-Meteo previous runs](https://open-meteo.com/en/docs/previous-runs-api)
+experiment we used only track coordinates and dates. Files named
+`rolling-weather-<track>-<quarter-start>.json.gz` contain the UTC hourly
+object with temperature_2m, precipitation and wind_speed_10m, each suffixed
+`_previous_day1`. We matched the scheduled local time to its UTC hour and
+excluded missing forecasts from the comparison. Tracks H, T, K, TK, L, O,
+S, J, KU and P yielded 2,959 matching races in 2024 for training and 2,784
+in 2025 for evaluation. Earlier training rows had missing weather.
+With other context fixed, adding weather reduced CatBoost hits from 1,066
+to 1,034 and increased mean log loss from 1.734 to 1.735. Binary LightGBM
+stayed at 1,020. This tests one forecast horizon with sparse history. A
+forecast for that hour may still be unavailable when an early card is issued.
+There is no weather dependency in live predictions.
+
+The selected recipe trained through 2024 scored **3,580/9,455** on 2025
+through 19 December 2026, versus 3,541 without pairings. It gained 289 wins
+and lost 250. On 7,553 complete books it scored **2,731 (36.2%)** against
+**3,248.5 (43.0%)**, with log loss 1.788 vs 1.638. In 546 races after v3's
+last fitting day that v3 could also score, v3 had 139 hits, v4 had 208 and
+the final favourite had 250.5. All are retrospective comparisons. The
+recent block was inspected during development. Treat future recorded forecasts
+as the independent check. Neither winner accuracy nor log loss measures profit.
+
+### Replay and updates
+
+The first 500 races seed the first fit. Each of nine successive windows freezes
+weights fitted before that window. Form advances after each whole race day.
+Windows before 2025 use the original 38-input 160-tree recipe. Only the last
+window uses the selected 44-input version. The final deployed weights trained
+on all eligible days never score their own training labels in this study.
+Archived field lists can reflect late scratches or corrections unavailable
+at the original forecast time. The replay stays fixed as new data arrives.
+The gap interval resamples whole track-days 500 times with a fixed seed.
+
+The existing predictor checks for new race inputs every minute. A change to
+earlier days or a new Helsinki date rebuilds cached form. Today and future
+fields are recomputed from that base. A forecast needs a field observation
+at most 24 hours old, no results and more than five minutes to scheduled start.
+The race signature includes scratches, participants, driver, trainer and time.
+
+Once 500 eligible races on new completed days have accumulated since training
+or the last challenge, a low-priority worker holds out the latest 250 or more
+whole-day races and trains on everything earlier, including older backfills.
+Both models face the same holdout. Only a strictly better log loss and at
+least as many winner credits allow a full refit and atomic publication.
+A rejection leaves the incumbent running. The last decision marker is a local
+scheduling aid. Restoring a backup without it may repeat a rejected challenge.
+The predictor shares a limit of 1.5 CPUs and 2,304 MiB with its training worker.
+Training requires no external calls or changes to the collection budget.
+
+Weights, model records and replay probabilities live in the backed-up
+prediction sidecar. The existing mounted v3 artifact remains a fallback on
+installations without a v4 model. The collector and web image need no ML stack.
+Never load a release from an untrusted source.
+
+### Repeating the experiment privately
+
+Use the pinned ML environment. Keep all input, weather and release files
+outside version control. The optional experiments command additionally uses
+LightGBM 4.6.0 in a research environment. A later extract can contain revised
+fields, so exact reproduction requires the same snapshot.
+
+```text
+python -m hippos_analyst.adaptive extract data/hippos.sqlite3 --output data/input.jsonl.gz
+python -m hippos_analyst.experiments data/input.jsonl.gz --before 2026-12-20 --weather data
+python -m hippos_analyst.adaptive build data/input.jsonl.gz --output data/release.gz --before 2026-12-20 --threads 4
+```
+
+The operator-only install command reads a trusted gzip release on standard
+input and checks its model dimensions, watermark, dates, field counts and
+probabilities before publishing the transaction. No second collector is needed.
+
+## Previous model · monté and sulky · 10 November 2026
+
+Previous artifact `data/models/20261110T151025Z-c251a9a4`, feature version **3**.
 The earlier checkpoints below remain historical. Warmblood/coldblood TOTO monté
 and sulky races are now supported; pony, trial, unknown-discipline and ambiguous
 result fields remain excluded. No collection endpoints or budgets changed.
