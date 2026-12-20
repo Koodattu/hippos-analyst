@@ -29,6 +29,11 @@ The primary sequence checks runners, the win pool and its odds at about
 30, 20 and 15 minutes before the earlier scheduled start supplied by the
 two sources. The first race can also have one early sequence more than
 an hour before start. Both passes check participants and scratches.
+When the provider adds a two-letter registry suffix, the complete base
+name must still match and the [UELN issuing registry](https://www.ueln.net/ueln-presentation/rules-of-attribution-of-the-ueln)
+must independently confirm the suffix. Birthplace and current registration
+are insufficient. Unmatched fields can be rechecked against local records
+for one hour while still in their window, without another runner request.
 Only OPEN races and OPEN or CONNECTED win pools qualify. Missing, changed
 or withdrawn fields, unknown states, a missed window or an exhausted
 budget can leave a gap. The worker never clears a provider or operator stop.

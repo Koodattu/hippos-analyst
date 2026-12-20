@@ -104,6 +104,28 @@ class TotoTests(unittest.TestCase):
         self.assertAlmostEqual(self.start-self.calls[-1][1],900,delta=10)
         self.assertIsNone(Archive(self.db).race(DAY,'H','1')['toto'])
 
+    def test_auto_toto_country_suffix_needs_original_registry_and_reuses_saved_field(self):
+        self.prepare_live()
+        self.runners['collection'][0]['horseName']='Test Horse (SE)'
+        for _ in range(3):
+            self.auto_pass()
+            self.clock.now+=61
+        self.assertEqual(toto.coverage(self.db)['unmatched'],1)
+        for ueln in ('752','250001111111111','752001123456789'):
+            with self.db:
+                self.db.execute('INSERT OR REPLACE INTO horse_profiles VALUES(?,?,?)',
+                                (HORSE_ID,json.dumps({'ueln':ueln,'birthCountry':'SE'}),self.clock()))
+            self.auto_pass()
+            self.clock.now+=61
+            if ueln!='752001123456789':
+                self.assertEqual(len(self.calls),3)
+        self.assertEqual(toto.coverage(self.db)['matched'],1)
+        self.auto_pass()
+        self.assertEqual(toto.coverage(self.db)['early_races'],1)
+        self.assertEqual(len(self.calls),5)
+        self.assertEqual(sum('/runners' in key for key,_ in self.calls),1)
+        self.assertIsNone(Archive(self.db).race(DAY,'H','1')['toto'])
+
     def test_auto_toto_identity_change_stops_before_quote_and_ignores_empty_prices(self):
         self.prepare_live()
         self.odds['odds'][0]['probable']=0

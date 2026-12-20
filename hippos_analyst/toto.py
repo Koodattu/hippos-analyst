@@ -160,6 +160,24 @@ def normalized_name(value):
     return ' '.join(unicodedata.normalize('NFC', value).casefold().split())
 
 
+# UELN identifies the original issuing registry, which can differ from
+# both country of birth and current registration. Unknown codes stay unmatched.
+REGISTRIES = {'040':'at','056':'be','124':'ca','208':'dk','233':'ee','246':'fi',
+              '250':'fr','276':'de','380':'it','528':'nl','578':'no','752':'se',
+              '756':'ch','826':'gb','840':'us'}
+
+
+def registry_name(db, horse_id, local, provider):
+    if not provider.startswith(local+' ('):
+        return False
+    profile = db.execute("SELECT json_extract(data,'$.ueln') FROM horse_profiles WHERE horse_id=?",
+                         (horse_id,)).fetchone()
+    if not profile or not isinstance(profile[0],str) or not re.fullmatch('[0-9]{6}[0-9A-Za-z]{9}',profile[0]):
+        return False
+    code = REGISTRIES.get(profile[0][:3])
+    return bool(code and provider == f'{local} ({code})')
+
+
 def matched_runners(db, context, records):
     local = {str(r['program_number']): dict(r) for r in db.execute(
         'SELECT program_number,horse_id,data FROM entries WHERE date=? AND track=? AND race_number=?',
@@ -172,7 +190,10 @@ def matched_runners(db, context, records):
         data = json.loads(entry['data'])
         if context.get('automatic') and data.get('absent') != r['scratched']:
             return None
-        if normalized_name(data['horseName']) != normalized_name(r['horseName']) or str(data.get('distance')) != r['distance']:
+        if str(data.get('distance')) != r['distance']:
+            return None
+        name, provider = normalized_name(data['horseName']),normalized_name(r['horseName'])
+        if name != provider and not (context.get('automatic') and registry_name(db,entry['horse_id'],name,provider)):
             return None
         matched.append({**r, 'horse_id': entry['horse_id']})
     return matched
@@ -199,6 +220,7 @@ def plan(db, today, now):
     from .store import enqueue as add
     tomorrow = (date.fromisoformat(today)+timedelta(days=1)).isoformat()
     end = tomorrow if datetime.fromtimestamp(now,ZoneInfo('Europe/Helsinki')).hour>=20 else today
+    reconcile_fields(db,today,end,now)
     meetings = {}
     for day,track,number,start,fetched in upcoming(db,today,end):
         if now+600 < start and now-86400 <= fetched <= now:
@@ -221,6 +243,22 @@ def plan(db, today, now):
                  early=3*len(numbers)+5 <= DAILY_BUDGET//cards)
         count += add(db,key,'toto_cards',c,80)
     return count
+
+
+def reconcile_fields(db, first, last, now):
+    """A later Hippos profile may confirm an earlier field. Never repeat the provider lookup."""
+    for row in db.execute("""SELECT j.context,t.runners,t.runners_at FROM toto_targets t
+            JOIN jobs j ON j.path IN ('toto:/race/'||t.race_id||'/runners@early',
+                                      'toto:/race/'||t.race_id||'/runners@late')
+            WHERE t.date BETWEEN ? AND ? AND t.note='runners' AND t.match_status='unmatched'
+            AND j.status='done' AND j.last_success=t.runners_at AND json_extract(j.context,'$.automatic')=1
+            AND t.runners_at BETWEEN ? AND ?""",(first,last,now-3600,now)).fetchall():
+        c = json.loads(row['context'])
+        if in_window(db,c,now):
+            records = json.loads(row['runners'])
+            matched = matched_runners(db,c,records)
+            if matched:
+                save_runners(db,c,records,matched,row['runners_at'])
 
 
 def current_starts(db, c, now):
@@ -321,8 +359,24 @@ def target(db, c):
                       (c['date'],c['track'],c['number'])).fetchone()
 
 
-def save_response(db, job, records, request_id, now):
+def save_runners(db, c, records, matched, now):
     from .store import encode
+    if c.get('automatic') and matched:
+        previous = json.loads(target(db,c)['runners'] or '[]')
+        known = {r['startNumber']:r['horse_id'] for r in previous if 'horse_id' in r}
+        if known and known != {r['startNumber']:r['horse_id'] for r in matched}:
+            db.execute("UPDATE toto_targets SET match_status='unmatched',note='field_changed' WHERE race_id=?",
+                       (c['race_id'],))
+            return
+    db.execute('UPDATE toto_targets SET runners=?,runners_at=?,match_status=?,note=? WHERE race_id=?',
+               (encode(matched or records),now,'matched' if matched else 'unmatched',None if matched else 'runners',c['race_id']))
+    if matched:
+        suffix = '@'+c['window'] if c.get('automatic') else ''
+        due_at = c['start']-1200 if c.get('window')=='late' else 0
+        enqueue(db, f"/race/{c['race_id']}/pools"+suffix, 'toto_pools', c, due_at)
+
+
+def save_response(db, job, records, request_id, now):
     c = json.loads(job['context'])
     kind = job['kind']
     if kind == 'toto_cards':
@@ -350,20 +404,7 @@ def save_response(db, job, records, request_id, now):
             else:
                 enqueue(db, f"/race/{race['raceId']}/runners", 'toto_runners', rc)
     elif kind == 'toto_runners':
-        matched = matched_runners(db,c,records)
-        if c.get('automatic') and matched:
-            previous = json.loads(target(db,c)['runners'] or '[]')
-            known = {r['startNumber']:r['horse_id'] for r in previous if 'horse_id' in r}
-            if known and known != {r['startNumber']:r['horse_id'] for r in matched}:
-                db.execute("UPDATE toto_targets SET match_status='unmatched',note='field_changed' WHERE race_id=?",
-                           (c['race_id'],))
-                return
-        db.execute('UPDATE toto_targets SET runners=?,runners_at=?,match_status=?,note=? WHERE race_id=?',
-                   (encode(matched or records),now,'matched' if matched else 'unmatched',None if matched else 'runners',c['race_id']))
-        if matched:
-            suffix = '@'+c['window'] if c.get('automatic') else ''
-            due_at = c['start']-1200 if c.get('window')=='late' else 0
-            enqueue(db, f"/race/{c['race_id']}/pools"+suffix, 'toto_pools', c, due_at)
+        save_runners(db,c,records,matched_runners(db,c,records),now)
     elif kind == 'toto_pools':
         if not records:
             db.execute("UPDATE toto_targets SET note='no_win_pool' WHERE race_id=?", (c['race_id'],))
