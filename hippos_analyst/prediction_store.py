@@ -115,13 +115,17 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
 def read_race(archive_db, race, entries, now=None):
     primary = _read(archive_db, race, entries, now, 'forecast')
     if primary['status'] not in ('unsupported','unknown_result'):
-        neural = _read(archive_db, race, entries, now, 'neural')
+        # A retrospective score must never stand in for a missing live model.
+        allow_replay = primary.get('mode') != 'forecast' and race.get('status') == '2'
+        neural = _read(archive_db, race, entries, now, 'neural', allow_replay=allow_replay)
         if neural['status'] != 'unavailable':
+            if neural.get('mode') == 'neural' and primary.get('mode') in ('replay','backtest'):
+                primary = {'status': 'unavailable'}
             primary['neural'] = neural
     return primary
 
 
-def _read(archive_db, race, entries, now, mode):
+def _read(archive_db, race, entries, now, mode, *, allow_replay=True):
     if not rolling.supported(race):
         return {'status': 'unsupported'}
     if race.get('status') == '2' and result_reason(race,entries,check_type=False) == 'unknown_placing':
@@ -139,18 +143,21 @@ def _read(archive_db, race, entries, now, mode):
                 WHERE date=? AND track=? AND number=? AND mode=? ORDER BY p.id DESC LIMIT 1'''
             key = (race['date'], str(race['trackCode']), str(race['startNumber']))
             row = db.execute(lookup, (*key,mode)).fetchone()
-            if not row and mode == 'forecast':
+            if not row and allow_replay:
+                replay_mode = 'replay' if mode == 'forecast' else 'neural_replay'
                 replay = db.execute("""SELECT signature,body,model_id,created_at FROM predictions
-                    WHERE date=? AND track=? AND number=? AND mode='replay' ORDER BY id DESC LIMIT 1""",key).fetchone()
+                    WHERE date=? AND track=? AND number=? AND mode=? ORDER BY id DESC LIMIT 1""",
+                                    (*key,replay_mode)).fetchone()
                 if replay and replay[0] == signature(race,entries):
                     cutoff,numbers,counts,ps = json.loads(replay[1])
                     ids = {str(e['programNumber']):str(e['horseId']) for e in entries if not e.get('absent')}
                     if set(numbers) == set(ids) and cutoff < key[0]:
-                        return dict(status='ready',mode='replay',model_id=replay[2],created_at=replay[3],
+                        return dict(status='ready',mode=replay_mode,model_id=replay[2],created_at=replay[3],
                                     training_end=cutoff,experimental=True,runners=[
                                         dict(horse_id=ids[n],number=n,history_count=count,probability=p)
                                         for n,count,p in zip(numbers,counts,ps,strict=True)])
-                row = db.execute(lookup, (*key,'backtest')).fetchone()
+                if mode == 'forecast':
+                    row = db.execute(lookup, (*key,'backtest')).fetchone()
             check = None
             if row and db.execute("SELECT 1 FROM sqlite_master WHERE name='forecast_checks'").fetchone():
                 check = db.execute('SELECT checked_at,field_observed_at FROM forecast_checks WHERE prediction_id=?',

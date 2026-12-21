@@ -2290,7 +2290,7 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 .measured strong { color:var(--accent); font-size:18px; text-align:right; }
 .measured.market strong { color:#354fa3; }
 .measured.net strong,.prediction-cell.net { color:#75388f; }
-.net .measure { fill:#75388f; }
+.net .measure,.measure.net { fill:#75388f; }
 .live-comparison { margin-top:12px; }
 @media (min-width:761px) {
   .live-comparison .measured { grid-template-columns:10rem 1fr 8rem 6rem; }
@@ -2348,17 +2348,20 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 .versions a { font-size:12px; }
 .study .panel { margin-top:0; }
 .study details.panel { margin-top:14px; }
-.study-row { display:grid; grid-template-columns:1fr .65fr 1.4fr .7fr 1.4fr 1.4fr; align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--border); text-align:right; }
+.study-table { --metrics:1; }
+.study-table.metrics-2 { --metrics:2; }
+.study-table.metrics-3 { --metrics:3; }
+.study-row { display:grid; grid-template-columns:1fr .65fr repeat(var(--metrics),1.4fr); align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--border); text-align:right; }
 .study-row>:first-child { text-align:left; overflow-wrap:anywhere; }
 .study-row span:has(svg) { display:grid; grid-template-columns:1fr 54px; align-items:center; gap:6px; }
 @media (max-width:900px) {
-  .study-row { grid-template-columns:1.15fr .8fr 1fr .9fr 1fr 1fr; gap:5px; font-size:12px; }
+  .study-row { grid-template-columns:1.15fr .8fr repeat(var(--metrics),1fr); gap:5px; font-size:12px; }
   .study-row span:has(svg) { display:flex; flex-direction:column-reverse; align-items:stretch; gap:4px; }
   .study-row.chart-header { font-size:11px; }
   .study-nav a { padding:9px 7px; font-size:12px; }
 }
 @media (max-width:560px) {
-  .study-row { grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; }
+  .study-row { grid-template-columns:repeat(calc(var(--metrics) + 1),minmax(0,1fr)); }
   .study-row>:first-child { grid-column:1/-1; }
   .study-row.chart-header { position:sticky; top:var(--nav-clearance); background:white; }
   .study-row.chart-header span { overflow-wrap:anywhere; }

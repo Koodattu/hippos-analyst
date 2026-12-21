@@ -1,5 +1,7 @@
 """Synthetic compact archives for paired, pre-race forecasts."""
 
+import gzip
+import hashlib
 import json
 import unittest
 from contextlib import closing
@@ -9,6 +11,7 @@ import test_server
 from test_predictions import group
 from hippos_analyst import compact, fieldnet, packing, prediction_features as f, prediction_results as results
 from hippos_analyst import prediction_store as store
+from scripts.racing_lab import neural_replay
 
 
 class LiveTests(unittest.TestCase):
@@ -53,6 +56,46 @@ class LiveTests(unittest.TestCase):
             patch.object(fieldnet.time, 'time', return_value=now),
         ):
             fieldnet.publish(self.path, dict(cards=[self.card], manifest=self.info, source=token))
+
+    def test_replay_is_paired_by_field_and_kept_out_of_live_forecasts(self):
+        old = group('2026-10-22')
+        day = old['key'][0]
+        stats = dict(n=1, matched=1, market_hits=1, hits=0, model_hits=0)
+        simulation = dict(stats, last_block=stats, groups={'year': {'2026': stats}})
+        cat = dict(self.cat, simulation=simulation)
+        with closing(store.connect(self.path)) as db, db:
+            db.execute('UPDATE models SET report=? WHERE id=?', (json.dumps(cat), cat['id']))
+            body = json.dumps(['2026-07-01', ['1','2'], [0,0], [0.2,0.8]])
+            packing.insert_prediction(db, (None, cat['id'], *old['key'], 'replay', old['signature'], 1, 1, body))
+
+        def install(cutoff='2026-07-31', sig=old['signature'], ps=(0.8,0.2)):
+            scores = dict(stats, hits=1, model_hits=1)
+            summary = dict(scores, last_block=scores, groups={'year': {'2026': scores}},
+                           blocks=[dict(scored=2)], model_loss=0.2)
+            card = [cutoff, ['1','2'], [2,3], ps]
+            records = [[cat['id'], 1], [old['key'], sig, card],
+                       [self.race['key'], self.race['signature'], card], summary]
+            data = gzip.compress(('\n'.join(map(json.dumps, records))+'\n').encode())
+            neural_replay.install(self.path, data, hashlib.sha256(data).hexdigest())
+
+        for invalid in [dict(cutoff=day), dict(sig='wrong field'), dict(ps=[0.6,0.6])]:
+            with self.assertRaises(ValueError):
+                install(**invalid)
+        install()
+        with self.assertRaisesRegex(ValueError, 'already installed'):
+            install()
+        with closing(packing.readonly(self.path)) as db:
+            view = store.read_race(db, old['race'], old['entries'])
+            self.assertEqual((view['mode'], view['neural']['mode']), ('replay','neural_replay'))
+            self.assertEqual(view['neural']['training_end'], '2026-07-31')
+            self.assertEqual(view['neural']['runners'][0]['probability'], 0.8)
+            changed = [dict(e, driverId='99') for e in old['entries']]
+            self.assertNotIn('neural', store.read_race(db, old['race'], changed))
+            self.assertNotIn('neural', store.read_race(db, self.race['race'], self.race['entries']))
+            data = results.evaluate(db, day, test_server.DAY, 'forecast')
+            self.assertEqual(data['paired']['saved'], 0)
+            year = data['simulation']['groups']['year']['2026']
+            self.assertEqual((year['model_hits'], year['net_model_hits']), (0, 1))
 
     def test_scored_once_private_heads_and_roundtrip(self):
         self.publish(self.race['field_at'] + 2)

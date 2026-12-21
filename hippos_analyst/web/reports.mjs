@@ -78,41 +78,61 @@ export function study(data, split, tracks, dateText) {
     axis==='year' ? Number(b)-Number(a) : axis==='distance' ? Number(a)-Number(b) : y.n-x.n);
   const metric = (n,total,cls='') => `<span>${bar(n,total,cls)}${e(ratio(n,total))}</span>`;
   const block = s.blocks.at(-1), recent = s.last_block;
+  const neural = s.net_blocks;
+  const matched = x => `${neural ? measure(t.neural,x.net_model_hits,x.matched,'net') : ''}
+    ${measure(t.cat,x.model_hits,x.matched)}${measure(t.marketPick,x.market_hits,x.matched,'market')}`;
+  const breakdown = priced => {
+    const labels = [axes[axis], priced?t.matchedRaces:t.studyTotal, ...(neural?[t.neural]:[]), t.cat,
+      ...(priced?[t.studyFavourite]:[])];
+    return `<div class="study-table metrics-${labels.length-2}">
+      <div class="study-row chart-header">${labels.map(x=>`<span>${e(x)}</span>`).join('')}</div>
+      ${items.map(([key,x])=>{
+        const n = priced ? x.matched : x.n;
+        return `<div class="study-row"><b>${e(display(key))}</b><span>${count(n)}</span>
+          ${neural ? metric(priced?x.net_model_hits:x.net_hits,n,'net') : ''}
+          ${metric(priced?x.model_hits:x.hits,n)}${priced?metric(x.market_hits,n,'market'):''}</div>`;
+      }).join('')}</div>`;
+  };
   const avg = (loss,n) => n ? count(loss/n) : t.unknown;
   return `<section class="report study">
     <dl class="inventory">
-      ${pair(t.studyTrained,active.train.races)}${pair(t.studyReplayed,s.n)}
-      ${pair(t.matchedRaces,s.matched)}${pair(t.studyWarmup,s.warmup)}
+      ${neural ? pair(t.studyNetTotal,neural.reduce((n,b)=>n+b.scored,0)) : pair(t.studyTrained,active.train.races)}
+      ${pair(neural?t.studyCommon:t.studyReplayed,s.n)}
+      ${pair(t.studyPriced,s.matched)}${pair(t.studyWarmup,s.warmup)}
     </dl>
     <div class="report-grid">
       <section class="panel"><h2>${e(t.studyMarket)}</h2>
-        ${measure(t.modelPick,s.model_hits,s.matched)}${measure(t.favorite,s.market_hits,s.matched,'market')}
-        ${s.matched ? `<strong>${e(t.scoreGap(points(100*(s.model_hits-s.market_hits)/s.matched)))}</strong>
-        <p>${e(t.studyInterval(...s.groups.interval.map(v=>points(100*v))))}</p>
-        <p>${e(t.studyLoss(avg(s.model_loss,s.matched),avg(s.market_loss,s.matched)))}</p>` : e(t.noMarket)}
+        ${matched(s)}
+        ${s.matched ? `${[...(neural?[[t.neural,s.net_model_hits,s.net_interval]]:[]),[t.cat,s.model_hits,s.groups.interval]]
+          .map(([model,hits,interval])=>`<strong>${e(t.studyGap(model,points(100*(hits-s.market_hits)/s.matched)))}</strong>
+          <p>${e(t.studyInterval(...interval.map(v=>points(100*v))))}</p>`).join('')}
+        <p>${e(t.studyLoss(avg(s.model_loss,s.matched),avg(s.market_loss,s.matched),neural?avg(s.net_model_loss,s.matched):null))}</p>` : e(t.noMarket)}
         <p>${e(t.studyOdds)}</p>
       </section>
       <section class="panel"><h2>${e(t.studyAll)}</h2>
-        ${measure(t.allModelHits,s.hits,s.n)}
+        ${neural ? measure(t.neural,s.net_hits,s.n,'net') : ''}
+        ${measure(t.cat,s.hits,s.n)}
         <p>${e(t.studySince(dateText(s.blocks[0].first),dateText(block.last),count(s.n-s.matched)))}</p>
         <h3>${e(t.studyLatest(dateText(block.first),dateText(block.last)))}</h3>
-        ${measure(t.modelPick,recent.model_hits,recent.matched)}${measure(t.favorite,recent.market_hits,recent.matched,'market')}
+        ${matched(recent)}
       </section>
     </div>
     <section class="panel"><h2>${e(t.studyBreakdown)}</h2>
       <nav class="study-nav" aria-label="${e(t.studyBreakdown)}">${Object.entries(axes).map(([id,label])=>
         `<a href="#/predictions?study=${id}" ${axis===id?'aria-current="page"':''}>${e(label)}</a>`).join('')}</nav>
-      <div class="study-row chart-header">${[axes[axis],t.studyTotal,t.studyAllRate,t.matchedRaces,t.modelPick,t.favorite].map(x=>`<span>${e(x)}</span>`).join('')}</div>
-      ${items.map(([key,x])=>`<div class="study-row"><b>${e(display(key))}</b><span>${count(x.n)}</span>
-        ${metric(x.hits,x.n)}<span>${count(x.matched)}</span>${metric(x.model_hits,x.matched)}${metric(x.market_hits,x.matched,'market')}</div>`).join('')}
+      ${breakdown(true)}
       <p>${e(t.smallSamples)} ${e(t.studyMissing)}</p>
+      <details><summary>${e(t.studyAll)}</summary>${breakdown(false)}</details>
     </section>
     <details class="panel"><summary>${e(t.studyMethod)}</summary>
       <p>${e(t.studyProtocol)}</p><p>${e(t.studyFeatures)}</p>
+      ${neural ? `<p>${e(t.studyNet(count(neural.reduce((n,b)=>n+b.scored,0)),count(s.n)))}</p>
+        <p>${e(t.studyTrained)} · ${count(active.train.races)}</p>` : ''}
       <p>${e(t.studyVersion(active.id,dateText(active.train.start),dateText(active.train.end),count(active.train.runners)))}</p>
       <p>${e(t.studyPromotion)}</p>
       ${data.training ? `<p>${e(t.studyProgress(count(data.training.races),count(data.training.target),dateText(data.training.since)))}</p>` : ''}
-      <dl class="counts">${s.blocks.map(b=>pair(t.studyBlock(dateText(b.first),dateText(b.last),dateText(b.cutoff)),b.scored)).join('')}</dl>
+      ${[...(neural?[[t.neural,neural]]:[]),[t.cat,s.blocks]].map(([label,blocks])=>`<h3>${e(label)}</h3>
+        <dl class="counts">${blocks.map(b=>pair(t.studyBlock(dateText(b.first),dateText(b.last),dateText(b.cutoff)),b.scored)).join('')}</dl>`).join('')}
     </details>
   </section>`;
 }

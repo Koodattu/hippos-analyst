@@ -352,14 +352,17 @@ function raceSort(params = parseRoute(location.hash).params) {
 function raceContext({prediction, race, meeting}) {
   const net = prediction?.neural;
   const ready = prediction?.status === 'ready';
+  const replay = net?.mode === 'neural_replay';
   const unavailable = {unsupported:t.predictionUnsupported, unknown_result:t.predictionUnknownResult,
     stale:t.predictionStale, changed_field:t.predictionChanged};
   const label = ready ? (prediction.mode === 'forecast' ? t.predictionForecast : t.predictionBacktest)
     : unavailable[prediction?.status] || t.noPrediction;
-  return `<details class="race-context"><summary>${e(net?.status==='ready' ? t.predictionForecast : label)}${ready && prediction.mode==='forecast' ? ' · '+e(timestamp(prediction.created_at)) : ''}</summary>
+  const summary = replay ? t.predictionBacktest : net?.status==='ready' ? t.predictionForecast : label;
+  return `<details class="race-context"><summary>${e(summary)}${ready && prediction.mode==='forecast' ? ' · '+e(timestamp(prediction.created_at)) : ''}</summary>
     ${meeting.name ? `<p class="event-mobile">${e(meeting.name)}</p>` : ''}
-    ${net ? `<p>${e(t.neural)} · ${net.status==='ready'?e(timestamp(net.created_at)+' · '+t.learnedThrough(dateText(net.training_end))):e(unavailable[net.status] || t.noPrediction)}</p>` : ''}
-    ${ready ? `<p>${e(t.predictionModel)} · ${e(timestamp(prediction.created_at))}. ${prediction.mode!=='forecast'?e(t.predictionTestNote):''}
+    ${summary===t.predictionBacktest ? `<p>${e(t.predictionTestNote)}</p>` : ''}
+    ${net ? `<p>${e(t.neural)} · ${net.status==='ready'?e((replay?'':timestamp(net.created_at)+' · ')+t.learnedThrough(dateText(net.training_end))):e(unavailable[net.status] || t.noPrediction)}</p>` : ''}
+    ${ready ? `<p>${e(t.predictionModel)} · ${prediction.mode==='forecast'?e(timestamp(prediction.created_at))+'.':''}
       ${prediction.training_end ? e(t.learnedThrough(dateText(prediction.training_end))) : ''}</p>` : ''}
     <p>${e(t.sourceTime)} ${e(t.formHint)} ${e(race.has_results?t.resultHint:t.noResultHint)}</p></details>`;
 }
@@ -369,7 +372,7 @@ function raceTable({race, entries, form, toto, prediction, meeting}) {
   const results = race.has_results;
   const showDistance = showRaceDistance(race,entries);
   const neural = prediction?.neural?.status === 'ready';
-  const modeled = prediction?.status === 'ready' && (!neural || prediction.mode === 'forecast');
+  const modeled = prediction?.status === 'ready';
   const columns = [['number',t.number],['name',t.horse],
     ...(results ? [['placing',t.placing],['time',t.kmTime]] : []),
     ['form',t.priorForm],['driver',t.driver],...(showDistance ? [['distance',t.distance]] : []),
@@ -409,7 +412,7 @@ function raceTable({race, entries, form, toto, prediction, meeting}) {
 const percent = value => metricFormat.rate.format(value);
 function predictionCell(entry, prediction, label) {
   const runner = runnerPrediction(entry,prediction);
-  return `<td class="numeric prediction-cell${prediction.mode==='neural'?' net':''}" data-label="${e(label)}" ${runner ? `title="${e(t.predictionHistory(runner.history_count))}"` : ''}><strong>${runner ? e(percent(runner.probability)) : e(t.unknown)}</strong></td>`;
+  return `<td class="numeric prediction-cell${prediction.mode==='neural'||prediction.mode==='neural_replay'?' net':''}" data-label="${e(label)}" ${runner ? `title="${e(t.predictionHistory(runner.history_count))}"` : ''}><strong>${runner ? e(percent(runner.probability)) : e(t.unknown)}</strong></td>`;
 }
 function raceDetail(data, calendarContext = {}) {
   const {meeting:m,race:r,races,entries} = data;

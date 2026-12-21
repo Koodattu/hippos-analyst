@@ -106,6 +106,26 @@ Archived field lists can reflect late scratches or corrections unavailable
 at the original forecast time. The replay stays fixed as new data arrives.
 The gap interval resamples whole track-days 500 times with a fixed seed.
 
+The six-way network has its own nine walk-forward fits. The December 20
+research snapshot contains additional earlier races, so its first test day
+is May 24, 2009, versus July 27 for the original CatBoost replay. Each model
+starts with 500 races. The comparison uses the 87,731 identical fields in
+both tests, including 73,053 with complete final odds. The individual
+neural run covers 88,658 fields. The deeper research CatBoost is separate
+from the deployed 44-input V4 model.
+
+To reproduce the private bundle from the locked GPU scores, run
+`python -m scripts.racing_lab.neural_replay build ROOT SNAPSHOT CAT_RELEASE OUTPUT`
+in the research environment. ROOT contains `study`, `walkExtended.json` and
+the corresponding score files. Use the matching private snapshot and the
+original CatBoost release. Pass the binary output on stdin to
+`python -m scripts.racing_lab.neural_replay install /data/hippos.sqlite3 SHA256`
+in the predictor only when releasing that replay. The one-time import
+checks the digest, archive watermark and paired fields, then publishes
+the scores and comparison together. Backups include both. The
+`neural_replay` rows cannot contribute to live metrics or replace live
+forecasts. Racecards require a matching signature and starter numbers.
+
 The existing predictor checks for new race inputs every minute. A change to
 earlier days or a new Helsinki date rebuilds cached form. Today and future
 fields are recomputed from that base. A forecast needs a field observation

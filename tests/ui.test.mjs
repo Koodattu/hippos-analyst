@@ -20,6 +20,20 @@ test('historical study shows unmatched cohorts without inventing market rates', 
   assert.match(study(data,'constructor',{},String),/study=year" aria-current/);
 });
 
+test('archive comparison separates all fields from three-way comparisons with complete odds', () => {
+  const stats = {n:10,hits:3,net_hits:5,matched:8,net_model_hits:3,model_hits:2,market_hits:4};
+  const blocks = [{first:'2020',last:'2021',cutoff:'2019',scored:10}];
+  const simulation = {...stats,blocks,net_blocks:blocks,warmup:500,last_block:stats,net_interval:[-.2,-.1],
+    net_model_loss:13,model_loss:15,market_loss:12,groups:{interval:[-.3,-.2],year:{2020:stats}}};
+  const html = study({simulation,versions:[{id:'one',train:{start:2019,end:2021,races:510,runners:2200}}]},
+    'year',{},String);
+  assert.match(html,/Neuroverkko.*37,5.*3 \/ 8/s);
+  assert.match(html,/CatBoost.*25.*2 \/ 8/s);
+  assert.match(html,/Voittajasuosikki.*50.*4 \/ 8/s);
+  assert.match(html,/5 \/ 10/);
+  assert.doesNotMatch(html,/NaN|undefined|Infinity|Ennen lähtöä tallennettu ennuste/);
+});
+
 test('podium badges identify actual top-three finishes, including ties, but never scratches or result codes', () => {
   for (const place of [1,2,3]) {
     assert.equal(podiumPlace({placing:place}),place);
