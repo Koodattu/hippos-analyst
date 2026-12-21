@@ -2,6 +2,8 @@
 !Dockerfile
 !LICENSE
 !requirements-ml-lock.txt
+!requirements-net-lock.txt
+!scripts/racing_lab/*.py
 !hippos_analyst/
 !hippos_analyst/**
 **/__pycache__/

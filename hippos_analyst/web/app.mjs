@@ -1,6 +1,6 @@
 import { loadSaved, toggleSaved, loadPeople, togglePerson } from './saved.mjs';
 import { trackMap } from './track-map.mjs';
-import { coverageReport, predictionReport, study } from './reports.mjs';
+import { coverageReport, predictionReport, study, liveComparison } from './reports.mjs';
 import { photoFigure, handlePhotoError } from './photos.mjs';
 import { fi as t } from './locales/fi.mjs';
 import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, orderEntries, coverageState, kilometerTime, isWinner, hasResult, resultText, calendarSelection, calendarParams, calendarPage, raceOrder, horseReturnRoute, personReturnRoute, personReference, compareFollowed, returnContext, sameView, runnerPrediction, runnerMarket, equipmentCodes, nextSort, calendarRaceRoute, showRaceDistance, podiumPlace } from './model.mjs';
@@ -134,10 +134,10 @@ async function predictionResultsView(params) {
   const scope = params.from || params.to ? {} : {scope:'recorded'};
   if(params.version) filters.version=params.version;
   const data = await api('predictions/results',{...filters,...scope,offset:params.offset || '0'});
-  const replay = data.simulation && !params.mode && !params.from && !params.to && !params.version;
+  const replay = data.simulation && params.study && !params.mode;
   const intro = header(t.predictionResults) + (data.simulation ? `<nav class="study-nav report-tabs" aria-label="${e(t.predictionMode)}">
-    ${link('predictions',{},e(t.studyNav),replay?'selected':'')}
     ${link('predictions',{mode:'forecast'},e(t.forecastMode),!replay&&filters.mode==='forecast'?'selected':'')}
+    ${link('predictions',{study:'year'},e(t.studyNav),replay?'selected':'')}
     ${link('predictions',{mode:'backtest'},e(t.oldTest),!replay&&filters.mode==='backtest'?'selected':'')}
   </nav>` : '');
   if (replay) return intro+study(data,params.study,overview.tracks,dateText);
@@ -151,6 +151,7 @@ async function predictionResultsView(params) {
     ${data.versions?.length ? `<nav class="study-nav versions" aria-label="${e(t.modelRecords)}">${data.versions.filter(v=>filters.mode==='forecast'||v.version!==4).map(v=>
       link('predictions',{mode:filters.mode,version:v.id},e(t.versionLabel(v.version,dateText(v.train.end),metricFormat.count.format(v.train.races))),v.id===data.model_id?'selected':'')).join('')}</nav>` : ''}
     <form id="prediction-filter" class="filters"><label>${e(t.from)}<input name="from" type="date" value="${e(filters.from)}" required></label><label>${e(t.to)}<input name="to" type="date" value="${e(filters.to)}" required></label><label>${e(t.predictionMode)}<select name="mode"><option value="backtest" ${filters.mode==='backtest'?'selected':''}>${e(t.predictionBacktest)}</option><option value="forecast" ${filters.mode==='forecast'?'selected':''}>${e(t.forecastMode)}</option></select></label><button class="button primary">${e(t.apply)}</button></form>
+    ${data.paired ? liveComparison(data.paired)+'<h2 class="results-heading">'+e(t.catDetails)+'</h2>' : ''}
     <p class="prediction-note">${e(filters.mode==='backtest'?t.predictionRetrospective:t.predictionProspective)} ${data.fit_cutoff?e(t.predictionCutoff(dateText(data.fit_cutoff))):''}</p>
     ${predictionReport(data,dateText)}
     ${data.rows.length?`<h2 class="results-heading">${e(t.predictionRows)}</h2><div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.predictionResults)}"><table class="prediction-results-table"><thead><tr>${[t.date,t.meeting,t.predictionPick,t.winProbability,t.modelOdds,t.predictionWinner,t.predictionOutcome,t.favorite].map(label=>`<th scope="col">${e(label)}</th>`).join('')}</tr></thead><tbody>${data.rows.map(row=>`<tr><td>${e(dateText(row.date))}</td><td>${link('race',{date:row.date,track:row.track,number:row.number,sort:'prediction',dir:'desc',returnTo:returnContext(location.hash)},`${e(overview.tracks[row.track]||row.track)}<small>${e(t.race(row.number))}</small>`)}</td><td data-label="${e(t.predictionPick)}">${row.picks.map(horse).join('<br>')}</td><td class="numeric">${e(probability(row.picks[0].probability))}</td><td class="numeric" data-label="${e(t.modelOdds)}">${e(decimal(row.picks[0].model_odds))}</td><td data-label="${e(t.predictionWinner)}">${horse(row.winner)}<small>${e(probability(row.winner.probability))} · ${e(t.predictionRank(row.winner_rank))}</small></td><td>${badge(row.hit_credit===1?t.predictionHit:row.hit_credit>0?t.predictionTie:t.predictionMiss,row.hit_credit>0?'success':'')}</td><td data-label="${e(t.favorite)}">${row.favorites.map(horse).join('<br>') || e(t.unknown)}</td></tr>`).join('')}</tbody></table></div>${peoplePagination('predictions',filters,data,t.predictionResults)}`:empty(t.predictionNoResults,t.predictionNoResultsHint)}
@@ -340,14 +341,16 @@ function raceSort(params = parseRoute(location.hash).params) {
 }
 
 function raceContext({prediction, race, meeting}) {
+  const net = prediction?.neural;
   const ready = prediction?.status === 'ready';
   const unavailable = {unsupported:t.predictionUnsupported, unknown_result:t.predictionUnknownResult,
     stale:t.predictionStale, changed_field:t.predictionChanged};
   const label = ready ? (prediction.mode === 'forecast' ? t.predictionForecast : t.predictionBacktest)
     : unavailable[prediction?.status] || t.noPrediction;
-  return `<details class="race-context"><summary>${e(label)}${ready ? ' · '+e(timestamp(prediction.created_at)) : ''}</summary>
+  return `<details class="race-context"><summary>${e(net?.status==='ready' ? t.predictionForecast : label)}${ready && prediction.mode==='forecast' ? ' · '+e(timestamp(prediction.created_at)) : ''}</summary>
     ${meeting.name ? `<p class="event-mobile">${e(meeting.name)}</p>` : ''}
-    ${ready ? `<p>${e(t.predictionModel)}. ${prediction.mode!=='forecast'?e(t.predictionTestNote):''}
+    ${net ? `<p>${e(t.neural)} · ${net.status==='ready'?e(timestamp(net.created_at)+' · '+t.learnedThrough(dateText(net.training_end))):e(unavailable[net.status] || t.noPrediction)}</p>` : ''}
+    ${ready ? `<p>${e(t.predictionModel)} · ${e(timestamp(prediction.created_at))}. ${prediction.mode!=='forecast'?e(t.predictionTestNote):''}
       ${prediction.training_end ? e(t.learnedThrough(dateText(prediction.training_end))) : ''}</p>` : ''}
     <p>${e(t.sourceTime)} ${e(t.formHint)} ${e(race.has_results?t.resultHint:t.noResultHint)}</p></details>`;
 }
@@ -356,11 +359,13 @@ function raceTable({race, entries, form, toto, prediction, meeting}) {
   const sort = raceSort();
   const results = race.has_results;
   const showDistance = showRaceDistance(race,entries);
-  const modeled = prediction?.status === 'ready';
+  const neural = prediction?.neural?.status === 'ready';
+  const modeled = prediction?.status === 'ready' && (!neural || prediction.mode === 'forecast');
   const columns = [['number',t.number],['name',t.horse],
     ...(results ? [['placing',t.placing],['time',t.kmTime]] : []),
     ['form',t.priorForm],['driver',t.driver],...(showDistance ? [['distance',t.distance]] : []),
-    ...(modeled ? [['prediction',t.modelEstimate]] : []),['odds',t.winOdds],...(results ? [['prize',t.prize]] : [])];
+    ...(neural ? [['neural',t.neural]] : []), ...(modeled ? [['prediction',t.cat]] : []),
+    ['odds',t.winOdds],...(results ? [['prize',t.prize]] : [])];
   const returnTo = returnContext(location.hash);
   const followed = new Set(savedState(loadSaved).ids);
   const rows = orderEntries(entries,sort,form,toto,prediction).map(r => {
@@ -381,20 +386,21 @@ function raceTable({race, entries, form, toto, prediction, meeting}) {
       <td class="form-cell" aria-label="${e(t.recentFirst)}">${recentForm(form[r.horseId])}</td>
       <td class="driver" data-label="${e(t.driver)}">${personLink(r,'driver')}</td>
       ${showDistance ? `<td class="numeric distance">${e(r.distance ? r.distance+' m' : t.unknown)}</td>` : ''}
-      ${modeled ? predictionCell(r,prediction) : ''}${oddsCell(r,toto)}
+      ${neural ? predictionCell(r,prediction.neural,t.neural) : ''}
+      ${modeled ? predictionCell(r,prediction,t.cat) : ''}${oddsCell(r,toto)}
       ${results ? `<td class="numeric prize">${hasResult(r)&&r.price!=null&&r.price!==''?`${e(r.price)} €`:t.unknown}</td>` : ''}
       ${chevronCell}</tr>`;
   }).join('');
   return `<div id="save-feedback" role="status"></div>
     <div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.racecard)}">
-      <table class="runner-table${modeled?' modeled':''}"><thead><tr>${columns.map(([key,label])=>sortHeader(key,label,sort,key==='form'?t.formSort:'')).join('')}${chevronHeader}</tr></thead>
+      <table class="runner-table${modeled||neural?' modeled':''}${modeled&&neural?' dual':''}"><thead><tr>${columns.map(([key,label])=>sortHeader(key,label,sort,key==='form'?t.formSort:'')).join('')}${chevronHeader}</tr></thead>
       <tbody>${rows}</tbody></table></div>`;
 }
 
 const percent = value => metricFormat.rate.format(value);
-function predictionCell(entry, prediction) {
+function predictionCell(entry, prediction, label) {
   const runner = runnerPrediction(entry,prediction);
-  return `<td class="numeric prediction-cell" data-label="${e(t.winProbability)}" ${runner ? `title="${e(t.predictionHistory(runner.history_count))}"` : ''}><strong>${runner ? e(percent(runner.probability)) : e(t.unknown)}</strong></td>`;
+  return `<td class="numeric prediction-cell${prediction.mode==='neural'?' net':''}" data-label="${e(label)}" ${runner ? `title="${e(t.predictionHistory(runner.history_count))}"` : ''}><strong>${runner ? e(percent(runner.probability)) : e(t.unknown)}</strong></td>`;
 }
 function raceDetail(data, calendarContext = {}) {
   const {meeting:m,race:r,races,entries} = data;

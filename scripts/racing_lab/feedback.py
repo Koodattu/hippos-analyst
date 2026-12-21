@@ -55,9 +55,23 @@ def past_errors(data, folder):
     """Current race mistakes are *targets*. The caller stores them after scoring the date."""
     cutoff = data.info['before']
     p = Period(data, warmup(data), cutoff)
-    score = fold_series(data, folder, 'teacher', through=cutoff)
+    return from_scores(p, historical_scores(data, folder))
+
+
+def historical_scores(data, folder):
+    return np.column_stack(
+        [
+            fold_series(data, folder, 'teacher', key, through=data.info['before'])
+            for key in (None, 'teacher', 'gallop', 'dq', 'lead')
+        ]
+    )
+
+
+def from_scores(p, scores):
+    data = p.data
+    score, teacher, *heads = scores.T
     model = softmax(score, p.sizes)
-    estimated = softmax(fold_series(data, folder, 'teacher', 'teacher', through=cutoff), p.sizes)
+    estimated = softmax(teacher, p.sizes)
     price = p.market
     truth = p.winner.astype(float)
     pick = model == np.maximum.reduceat(model, p.starts)[p.ids]
@@ -73,7 +87,6 @@ def past_errors(data, folder):
         return np.where(selected, x, np.nan)
 
     lead = p.label('lead')
-    heads = [fold_series(data, folder, 'teacher', key, through=cutoff) for key in ('gallop', 'dq', 'lead')]
     rows = np.column_stack(
         (
             truth - model,
@@ -93,6 +106,7 @@ def past_errors(data, folder):
     )
     if rows.shape != (len(p.ids), len(FIELDS)):
         raise ValueError('Missing prior scores')
+    rows[~np.isfinite(model)] = np.nan
     # No predictions before the warm-up cutoff.
     return np.pad(rows, ((p.rows.start, len(data.ids) - p.rows.stop), (0, 0)), constant_values=np.nan)
 

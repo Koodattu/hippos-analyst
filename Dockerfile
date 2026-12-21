@@ -17,7 +17,13 @@ FROM base AS predictor
 COPY --chmod=0444 requirements-ml-lock.txt /app/
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --only-binary=:all: -r requirements-ml-lock.txt
+COPY --chmod=0444 requirements-net-lock.txt /app/
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --only-binary=:all: -r requirements-net-lock.txt && \
+    pip install --only-binary=:all: --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.10.0+cpu && pip check
 ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MPLCONFIGDIR=/tmp/matplotlib
+ENV TORCHINDUCTOR_CACHE_DIR=/tmp/torchinductor
+COPY --chmod=u=rwX,go=rX scripts/racing_lab ./scripts/racing_lab
 COPY --from=model-library --chmod=0444 /libcatboostmodel.so /opt/libcatboostmodel.so
 ENV HIPPOS_CATBOOST_LIBRARY=/opt/libcatboostmodel.so
 COPY --chmod=u=rwX,go=rX hippos_analyst ./hippos_analyst

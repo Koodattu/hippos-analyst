@@ -24,9 +24,12 @@ def score_field(group, prediction, report):
     if group['signature'] != prediction['signature']:
         return None, 'changed_field'
     body = json.loads(prediction['body'])
-    if body['mode'] == 'forecast':
+    if body['mode'] in ('forecast','neural'):
         start = body.get('scheduled_at')
-        if start is None or body['created_at'] >= start-300 or body['field_observed_at'] > body['created_at']:
+        race = group['race']
+        actual = features.scheduled_at(dict(race,plannedTime=race.get('actualTime')))
+        if (start is None or body['created_at'] >= min(start,actual or start)-300
+                or body['field_observed_at'] > body['created_at']):
             return None, 'invalid_forecast_time'
     entries = [e for e in group['entries'] if not e.get('absent')]
     quotes = {(str(r['horse_id']),str(r['number'])):r['probability'] for r in body['runners']}
@@ -131,6 +134,45 @@ def timeline(rows):
             for first,group in sorted(periods.items())]
 
 
+def paired_forecasts(archive, db, models, start, end, version):
+    """Use one latest pre-race pick per family, across automatic replacements."""
+    summary = dict(races=0, neural=0, cat=0, market=0, saved=0)
+    source = 'prediction_keys' if packing.enabled(db) else 'predictions'
+    first,last = db.execute(f"""SELECT min(date),max(date) FROM {source}
+        WHERE mode='neural' AND date BETWEEN ? AND ?""", (start,end)).fetchone()
+    if not first:
+        return summary
+    saved = defaultdict(dict)
+    for row in db.execute("""SELECT * FROM predictions WHERE id IN (
+            SELECT max(id) FROM predictions WHERE date BETWEEN ? AND ?
+            AND (mode='neural' OR (mode='forecast' AND (? IS NULL OR model_id=?)))
+            GROUP BY date,track,number,mode)""", (first,last,version,version)):
+        saved[row['date'],row['track'],row['number']][row['mode']] = row
+    pairs = {key:pair for key,pair in saved.items() if len(pair)==2}
+    summary['saved'] = sum('neural' in pair for pair in saved.values())
+    if not pairs:
+        return summary
+    reports = {m['id']:m for m in models}
+    days = [key[0] for key in pairs]
+    for group in matched_fields(archive,pairs,min(days),max(days),Counter(),expanded=True):
+        pair = pairs[group['key']]
+        forecast, net = pair['forecast'], pair['neural']
+        cat_report = reports.get(forecast['model_id'])
+        if not cat_report:
+            continue
+        cat, _ = score_field(group,forecast,cat_report)
+        if not cat or cat['market_credit'] is None:
+            continue
+        cutoff = json.loads(net['body'])['training_end']
+        neural, _ = score_field(group,net,dict(feature_version=4,splits=dict(train=dict(end=cutoff))))
+        if neural:
+            summary['races'] += 1
+            summary['neural'] += neural['hit_credit']
+            summary['cat'] += cat['hit_credit']
+            summary['market'] += cat['market_credit']
+    return summary
+
+
 def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, recorded=False, version=None):
     if mode not in ('backtest','forecast') or not 0 <= offset <= 10_000_000 or start>end:
         raise ValueError('Invalid prediction evaluation filter')
@@ -164,7 +206,7 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, r
         if cache is not None and packing.enabled(db):
             # Both watermarks are read in the transactions that supply the rows.
             # Forecast freshness checks do not change historical scoring.
-            token = (start, end, recorded, validation, report['id'],tuple(r['id'] for r in models),
+            token = (start, end, recorded, version, validation, report['id'],tuple(r['id'] for r in models),
                      db.execute('SELECT max(id) FROM prediction_rows').fetchone()[0],
                      archive_db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0])
             cached = cache.get(('results', mode))
@@ -182,6 +224,9 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, r
                 SELECT mode,date,track,number FROM {source} WHERE date>? AND model_id=? AND mode IN ('forecast','backtest')
                 GROUP BY date,track,number,mode
             ) GROUP BY mode""", (result['fit_cutoff'] if expanded else '',report['id']))}
+        if mode == 'forecast':
+            left,right = ('0001','9999') if recorded else (start,end)
+            result['paired'] = paired_forecasts(archive_db, db, models, left, right, version)
         if recorded and mode in result['inventory']:
             span = result['inventory'][mode]
             start, end = span['first'], span['last']

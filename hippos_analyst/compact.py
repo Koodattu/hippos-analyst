@@ -113,6 +113,8 @@ def verify(source, target, tables):
 def convert(source, target, pack, predictions, generation):
     source.row_factory = target.row_factory = None
     require(packing.enabled(source) != pack, 'Choose the opposite conversion direction.')
+    if predictions and 'fieldnet' in schema(source):
+        target.execute(prediction_store.FIELDNET_SCHEMA)
     tables = schema(target)
     if pack:
         require(schema(source) == tables, 'Unexpected source schema. Use the matching application version.')

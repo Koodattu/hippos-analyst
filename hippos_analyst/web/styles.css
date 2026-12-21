@@ -2234,6 +2234,9 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 .measured { display:grid; grid-template-columns:1fr auto; align-items:center; gap:2px 12px; margin:10px 0; }
 .measured strong { color:var(--accent); font-size:18px; text-align:right; }
 .measured.market strong { color:#354fa3; }
+.measured.net strong,.prediction-cell.net { color:#75388f; }
+.net .measure { fill:#75388f; }
+.live-comparison { margin-top:12px; }
 .measured small { color:var(--muted); font-size:12px; grid-area:2/1/3/-1; }
 .measured .measure { grid-area:3/1/4/-1; margin:3px 0 2px; }
 .mode-records { margin-top:12px; }
@@ -2254,6 +2257,12 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 }
 @media (max-width:760px) {
   .panel,.inventory { padding:12px; }
+  .runner-table.dual .form-cell { grid-column:1/-1; }
+  .runner-table.dual .prediction-cell.net { grid-area:4/2; }
+  .runner-table.dual .prediction-cell { grid-area:4/3; }
+  .runner-table.dual .odds-cell { grid-area:4/4; }
+  .runner-table.dual .distance { grid-area:5/1/6/3; }
+  .runner-table.dual .prize { grid-area:5/3/6/5; }
   .report .inventory { grid-template-columns:repeat(2,1fr); gap:8px 12px; font-size:13px; }
   .inventory dd { font-size:21px; }
   .report-grid,.mode-records { gap:8px; margin-bottom:8px; }

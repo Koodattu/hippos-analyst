@@ -1,4 +1,10 @@
 export const fi = {
+  neural: 'Neuroverkko', cat: 'CatBoost', marketPick: 'Voittajasuosikki',
+  threePicks: 'Kuinka usein ykkösvalinta voitti?',
+  pairedNote: 'Molempien mallien ennusteet on tallennettu yli viisi minuuttia ennen lähtöä. Voittajasuosikilla oli pienin lopullinen voittajakerroin. Tasatilanteessa osuma jaetaan.',
+  waitingPairs: 'Vertailu alkaa, kun samasta lähdöstä on molempien ennusteet, vahvistettu voittaja ja kaikkien startanneiden voittajakertoimet.',
+  neuralSaved: n => 'Neuroverkon ennustamia lähtöjä: ' + n + '.',
+  catDetails: 'CatBoostin tulokset',
   calendarNav: 'Kalenteri', savedNav: 'Seuranta', coverageNav: 'Aineisto',
   predictionMode: 'Vertailu', forecastMode: 'Ennen lähtöä', modelEstimate: 'Mallin arvio', noPrediction: 'Ei tallennettua ennustetta',
   oddsShort: 'Kerroin', scheduled: 'Suunniteltu lähtöaika',

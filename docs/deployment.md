@@ -166,6 +166,46 @@ start once at boot, install `deploy/systemd/hippos-collector.service` in
 `/etc/systemd/system/`, run `systemctl daemon-reload` and
 `systemctl enable hippos-collector.service`. The unit respects saved pauses.
 
+## FieldNet in the predictor
+
+The predict profile includes CPU-only PyTorch. The existing watch process checks
+for an installed network once a minute. It runs one low-priority child batch at
+a time, serialized with CatBoost training. CatBoost scoring stays available.
+Set HIPPOS_FIELDNET=0 on the predictor to stop neural batches without removing
+saved forecasts. Web and collector images have no ML runtime.
+
+For a new installation, prepare the private seed in the offline study workspace
+with `python -m scripts.racing_lab.seed ROOT EXPORT MATRIX WALK OUTPUT.zip`.
+The checkpoint, ordered feature schema and earlier out-of-time runner scores
+must come from the same study. Use the printed SHA-256 to install once over
+private standard input. Never commit the seed or publish it as a web asset.
+
+```sh
+docker compose exec -T predictor python -m hippos_analyst.fieldnet install /data/hippos.sqlite3 --sha256 "$DIGEST" < "$SEED"
+```
+
+The paired prediction SQLite file holds the seed, active weights and validation
+decision. Normal backup, restore and offline conversions include them. Installation
+refuses to overwrite an existing network. Live rows use mode neural. The five
+auxiliary scores needed for future feedback stay private. A missing or changed
+historical field contributes no model error.
+
+New or changed eligible lineups, a Helsinki date change or a 12-hour refresh
+trigger a full local input rebuild. Reserve at least 8 GiB free on the archive
+volume. Interrupted scratch batches are reclaimed on restart. A batch can take
+tens of minutes. A late change may therefore leave a race without a valid pick.
+Fields older than 24 hours, changed lineups and starts within five minutes are
+ineligible. No live forecasts are reconstructed after a race.
+
+Overnight batches before 05:00 Helsinki time can start a challenge after 500
+new eligible races since the last decision. The last 250 or more races, grouped
+by whole day, are held out. Promotion requires lower winner log loss and at
+least as many first-pick hits on those same races. A successful challenger is
+refit through the last completed day and checked against its reloaded CPU
+checkpoint before the transactional switch. Failure leaves the incumbent intact.
+Check predictor logs for FieldNet stages, aggregate forecast counts, validation
+decisions and nonzero fieldnet_exit values. A failed batch retries after 15 minutes.
+
 ## Integration with the deployments project
 
 The base Compose file follows Trepo's shared-image and private loopback

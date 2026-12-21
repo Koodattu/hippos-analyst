@@ -127,6 +127,15 @@ function trend(rows,dateText) {
     <p>${e(t.smallSamples)}</p></section>`;
 }
 
+export function liveComparison(paired) {
+  if (!paired) return '';
+  const {races,neural,cat,market,saved}=paired;
+  return `<section class="panel report live-comparison"><h2>${e(t.threePicks)}</h2>
+    ${races ? `${measure(t.neural,neural,races,'net')}${measure(t.cat,cat,races)}${measure(t.marketPick,market,races,'market')}`
+      : `<p>${e(t.waitingPairs)}</p>`}
+    <p>${e(t.neuralSaved(count(saved)))} ${races?e(t.pairedNote):''}</p></section>`;
+}
+
 export function predictionReport(data,dateText) {
   if (!data.model_id) return `<p>${e(t.noModel)}</p>`;
   const s=data.summary, c=s.comparison, absent=data.excluded.no_prediction || 0;

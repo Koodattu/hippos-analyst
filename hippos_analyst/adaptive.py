@@ -240,6 +240,8 @@ def challenge(path):
 
 def watch(path, artifact):
     last, process, check_at = None, None, 0
+    network = None
+    retry = 0
     history = ForecastHistory()
     while True:
         active = current(path)
@@ -253,10 +255,18 @@ def watch(path, artifact):
             print(json.dumps({'challenger_exit':process.returncode}),flush=True)
             process = None
             check_at = time.monotonic()+86400
-        if active and not process and time.monotonic()>=check_at:
+        if network and network.poll() is not None:
+            if network.returncode:
+                print(json.dumps({'fieldnet_exit':network.returncode}),flush=True)
+                retry = time.monotonic()+900
+            network = None
+        if active and not process and not network and time.monotonic()>=check_at:
             check_at = time.monotonic()+3600
             if due(path,active[1]):
                 process = subprocess.Popen([sys.executable,'-m','hippos_analyst.adaptive','challenge',str(path)])
+        if (os.getenv('HIPPOS_FIELDNET') == '1' and not network and not process
+                and time.monotonic() >= retry):
+            network = subprocess.Popen([sys.executable,'-m','hippos_analyst.fieldnet','refresh',str(path)])
         time.sleep(60)
 
 

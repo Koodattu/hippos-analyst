@@ -1,4 +1,4 @@
-import { coverageReport, predictionReport, study } from '../hippos_analyst/web/reports.mjs';
+import { coverageReport, predictionReport, study, liveComparison } from '../hippos_analyst/web/reports.mjs';
 import { loadSaved, toggleSaved, loadPeople, togglePerson } from '../hippos_analyst/web/saved.mjs';
 import { personReference, personReturnRoute, returnContext, sameView } from '../hippos_analyst/web/model.mjs';
 import { showRaceDistance, podiumPlace, compareFollowed } from '../hippos_analyst/web/model.mjs';
@@ -407,6 +407,19 @@ test('prediction identity, scratches, unavailable states and probability sorting
   assert.equal(runnerPrediction(entries[2],prediction),null);
   assert.equal(runnerPrediction(entries[0],{...prediction,status:'changed_field'}),null);
   assert.deepEqual(orderEntries(entries,{sort:'prediction',dir:'desc'},{},null,prediction).map(e=>e.horseId),['2','1','3']);
+  prediction.neural = {status:'ready',runners:prediction.runners.map(r=>({...r,probability:1-r.probability}))};
+  assert.deepEqual(orderEntries(entries,{sort:'neural',dir:'desc'},{},null,prediction).map(e=>e.horseId),['1','2','3']);
+});
+
+test('live picks share a denominator and wait for complete markets', () => {
+  const pending = liveComparison({races:0,saved:9});
+  assert.match(pending,/9/);
+  assert.doesNotMatch(pending,/NaN|undefined|%/);
+  const bars = liveComparison({races:4,neural:3,cat:1,market:2,saved:9});
+  assert.match(bars,/Neuroverkko.*75\s*%/s);
+  assert.match(bars,/CatBoost.*25\s*%/s);
+  assert.match(bars,/Voittajasuosikki.*50\s*%/s);
+  assert.equal((bars.match(/ \/ 4/g)||[]).length,3);
 });
 
 test('calendar prefers a collected field still awaiting results today, respecting explicit choices', () => {

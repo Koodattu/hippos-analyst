@@ -10,6 +10,11 @@ from . import packing, rolling
 from .prediction_features import signature, scheduled_at, result_reason, discipline
 
 
+FIELDNET_SCHEMA = """CREATE TABLE fieldnet (
+    id INTEGER PRIMARY KEY CHECK(id=1), manifest TEXT NOT NULL, weights BLOB NOT NULL,
+    history BLOB NOT NULL, decision TEXT, refreshed REAL NOT NULL)"""
+
+
 def path_for(database):
     return Path(database).with_suffix('.predictions.sqlite3')
 
@@ -68,6 +73,8 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
         raise ValueError('Invalid field probabilities')
     if any(not 0 <= p <= 1 for p in probabilities):
         raise ValueError('Invalid probability')
+    counts = (group['history_counts'] if mode == 'neural' else
+              [row[8 if report.get('feature_version')==4 else 7] for row in group['x']])
     body = {'model_id': model_id, 'mode': mode, 'created_at': now,
             'field_observed_at': group['field_at'], 'field_request_id': group['request_id'],
             'source_request': source_request, 'scheduled_at': scheduled_at(group['race']),
@@ -75,15 +82,17 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
             'calibration_end': report['splits'].get('calibration',report['splits']['train'])['end'],
             'experimental': True, 'test_metrics': report['test'],
             'runners': [{'horse_id': str(e['horseId']), 'number': str(e['programNumber']),
-                         'probability': float(p), 'history_count': int(row[8 if report.get('feature_version')==4 else 7])}
-                        for e, p, row in zip(group['starters'], probabilities, group['x'])]}
-    if mode == 'forecast':
+                         'probability': float(p), 'history_count': int(count)}
+                        for e, p, count in zip(group['starters'], probabilities, counts, strict=True)]}
+    if mode == 'neural':
+        body['heads'] = group['heads']
+    if mode in ('forecast', 'neural'):
         if not db.in_transaction:
             db.execute('BEGIN IMMEDIATE')
         prior = db.execute("""SELECT p.id,p.signature,p.body,coalesce(c.source_request,p.source_request)
             FROM predictions p LEFT JOIN forecast_checks c ON c.prediction_id=p.id
-            WHERE p.date=? AND p.track=? AND p.number=? AND p.model_id=? AND p.mode='forecast'
-            ORDER BY p.id DESC LIMIT 1""", (*group['key'],model_id)).fetchone()
+            WHERE p.date=? AND p.track=? AND p.number=? AND p.model_id=? AND p.mode=?
+            ORDER BY p.id DESC LIMIT 1""", (*group['key'],model_id,mode)).fetchone()
         if prior:
             last_id, last_signature, previous, last_request = prior
             if source_request <= last_request:
@@ -104,6 +113,15 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
 
 
 def read_race(archive_db, race, entries, now=None):
+    primary = _read(archive_db, race, entries, now, 'forecast')
+    if primary['status'] not in ('unsupported','unknown_result'):
+        neural = _read(archive_db, race, entries, now, 'neural')
+        if neural['status'] != 'unavailable':
+            primary['neural'] = neural
+    return primary
+
+
+def _read(archive_db, race, entries, now, mode):
     if not rolling.supported(race):
         return {'status': 'unsupported'}
     if race.get('status') == '2' and result_reason(race,entries,check_type=False) == 'unknown_placing':
@@ -120,8 +138,8 @@ def read_race(archive_db, race, entries, now=None):
                 LEFT JOIN models m ON m.id=p.model_id
                 WHERE date=? AND track=? AND number=? AND mode=? ORDER BY p.id DESC LIMIT 1'''
             key = (race['date'], str(race['trackCode']), str(race['startNumber']))
-            row = db.execute(lookup, (*key,'forecast')).fetchone()
-            if not row:
+            row = db.execute(lookup, (*key,mode)).fetchone()
+            if not row and mode == 'forecast':
                 replay = db.execute("""SELECT signature,body,model_id,created_at FROM predictions
                     WHERE date=? AND track=? AND number=? AND mode='replay' ORDER BY id DESC LIMIT 1""",key).fetchone()
                 if replay and replay[0] == signature(race,entries):
@@ -149,7 +167,8 @@ def read_race(archive_db, race, entries, now=None):
     if kind in report.get('by_discipline', {}):
         body['test_metrics'] = report['by_discipline'][kind]
         body['evaluation_discipline'] = kind
-    if body['mode'] == 'forecast' and now < (body['scheduled_at'] or now):
+    body.pop('heads', None)
+    if body['mode'] in ('forecast','neural') and now < (body['scheduled_at'] or now):
         checked_at, observed_at = check or (body['created_at'], body['field_observed_at'])
         if now-checked_at > 86400 or now-observed_at > 86400:
             return {'status': 'stale'}
