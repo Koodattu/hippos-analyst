@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="fi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#12394a">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="data:,">
+  <title>Ennusteiden osuvuus · Hippos Analyst</title>
+  <style><!--STYLE--></style>
+</head>
+<body>
+  <a class="skip" href="#tulokset">Siirry tuloksiin</a>
+  <header>
+    <div class="wrap mast">
+      <a class="brand" href="#tulokset">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <g transform="rotate(-28 12 12)"><rect x="1.5" y="5" width="21" height="14" rx="7"/><rect x="5" y="8.5" width="14" height="7" rx="3.5"/><path d="M14 5v3.5"/></g>
+        </svg>Hippos Analyst
+      </a>
+      <nav aria-label="Tutkimuksen osiot">
+        <a href="#tulokset">Osuvuus</a><a href="#kolme">Kolme parasta</a><a href="#virheet">Virheet</a>
+        <a href="#aika">Vuosittain</a><a href="#keli">Keli</a><a href="#kokeet">Kokeet</a><a href="#mallit">Mallit</a><a href="#aineisto">Aineisto</a>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>Tulosten tarkastelu vaatii JavaScriptin.</noscript>
+    <section id="tulokset" aria-labelledby="otsikko" tabindex="-1">
+      <div class="intro">
+        <div><p class="eyebrow" id="dates"></p><h1 id="otsikko">Ennusteiden osuvuus</h1></div>
+        <p class="intro-text">Uusi malli yhdistää neuroverkkojen ja päätöspuiden arviot. Se ei käytä lähdön omia kertoimia. Pelisuosikki on hevonen, jolla on pienin lopullinen voittajakerroin.</p>
+      </div>
+      <div class="grid">
+        <article class="card lead">
+          <div class="line"><h2>Kuinka usein ennuste osui?</h2>
+            <label class="sr" for="metric">Mitä verrataan?</label>
+            <select id="metric">
+              <option value="win">Voittaja oikein</option>
+              <option value="pick_places">Ykkösvalinta kolmen joukossa</option>
+              <option value="winner_covered">Voittaja kolmessa valinnassa</option>
+              <option value="set">Kolme parasta oikein</option>
+              <option value="order">Tarkka järjestys</option>
+            </select>
+          </div>
+          <div id="race" aria-live="polite"></div>
+        </article>
+        <article class="card">
+          <h2>Kun suosikit eroavat</h2>
+          <div id="disagree"></div>
+        </article>
+      </div>
+      <div class="card lower" id="all"></div>
+    </section>
+    <section id="kolme" aria-labelledby="three-title">
+      <h2 id="three-title" class="section-title">Kolme parasta</h2>
+      <div class="grid">
+        <article class="card"><h3>Voiton todennäköisyyden mukaan</h3><div id="trios"></div></article>
+        <article class="card"><h3>Kuka yltää kolmen joukkoon?</h3><div id="inclusion"></div></article>
+      </div>
+    </section>
+    <section id="virheet" aria-labelledby="errors-title">
+      <h2 id="errors-title" class="section-title">Missä ennusteet pettävät?</h2>
+      <div class="grid">
+        <article class="card">
+          <div class="line"><h3>Kumpi löysi voittajan?</h3>
+            <label class="sr" for="compared">Valitse malli</label>
+            <select id="compared"><option value="model">Uusi malli</option><option value="current">Nykyinen malli</option></select>
+          </div>
+          <div id="decisions" aria-live="polite"></div>
+        </article>
+        <article class="card">
+          <div class="line"><h3>Riskiryhmät</h3><label for="hazard" class="sr">Tapahtuma</label>
+            <select id="hazard"><option value="gallop">Laukka</option><option value="dq">Hylkäys</option></select>
+          </div>
+          <div id="risk" aria-live="polite"></div>
+        </article>
+      </div>
+      <article class="card lower">
+        <div class="line"><h3>Vastaako suosikin voittomahdollisuus tuloksia?</h3>
+          <label for="confidence-source" class="sr">Arvion lähde</label>
+          <select id="confidence-source"><option value="model">Uusi malli</option><option value="market">Voittajakerroin</option><option value="current">Nykyinen malli</option></select>
+        </div>
+        <div id="confidence" aria-live="polite"></div>
+      </article>
+    </section>
+    <section id="aika" aria-labelledby="archive-title">
+      <h2 class="section-title" id="archive-title">Miten osuvuus muuttui?</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Voittaja oikein vuosittain</h3>
+          <div class="line" id="history-options">
+            <label for="history-view" class="sr">Vuosivertailu</label>
+            <select id="history-view">
+              <option value="paired">Mallit ja pelisuosikki</option>
+              <option value="all">Neuroverkko ja CatBoost</option>
+              <option value="closing">Lopulliset kertoimet apuna</option>
+            </select>
+            <label for="year" class="sr">Näytä vuosi</label><select id="year"></select>
+          </div>
+          <div id="history-note"></div>
+          <div id="timeline"></div><div id="year-stats" aria-live="polite"></div>
+          <div id="totals"></div>
+          <details><summary>Kaikki vuodet taulukkona</summary><div id="years"></div></details>
+        </article>
+        <article class="card">
+          <div class="line"><h3>Lähtöryhmät</h3><label for="group" class="sr">Ryhmittely testijaksolla</label>
+            <select id="group">
+              <option value="breed">Rotu</option><option value="form">Lähtötapa</option>
+              <option value="monte">Ajotapa</option><option value="distance">Matka</option>
+              <option value="size">Hevosmäärä</option><option value="experience">Kokemus</option>
+              <option value="evidence">Ennen lähtöä tallennetut</option>
+            </select>
+          </div>
+          <div id="breakdown" aria-live="polite"></div>
+        </article>
+      </div>
+    </section>
+    <section id="keli" aria-labelledby="weather-title">
+      <h2 class="section-title" id="weather-title">Miten keli näkyy ajoissa?</h2>
+      <div class="grid">
+        <article class="card"><h3>Saman hevosen kilometriajat eri oloissa</h3><div id="speed"></div></article>
+        <article class="card"><h3>Satoiko ennusteen mukaan?</h3><div id="rain"></div></article>
+      </div>
+      <article class="card lower"><h3>Auttoivatko säähavainnot löytämään voittajan?</h3><div id="weather-test"></div></article>
+    </section>
+    <section id="kokeet" aria-labelledby="method-title">
+      <h2 class="section-title" id="method-title">Mitkä tiedot auttoivat?</h2>
+      <div class="grid">
+        <article class="card">
+          <div class="line"><h3>Yksi lisäys kerrallaan</h3><label for="sort" class="sr">Järjestä vaikutuksen mukaan</label>
+            <select id="sort"><option value="cat">CatBoost</option><option value="lgb">LightGBM</option><option value="xgb">XGBoost</option></select>
+          </div>
+          <div id="changes" aria-live="polite"></div>
+          <div id="specialists"></div>
+        </article>
+        <div class="stack">
+          <article class="card"><h3>Miten aiemmat kertoimet auttavat?</h3><div id="teaching"></div></article>
+          <article class="card"><h3>Kun lopullinen kerroin tiedetään</h3><div id="post"></div></article>
+          <article class="card"><h3>Ikä ja sukutaulu</h3><div id="pedigree"></div></article>
+        </div>
+      </div>
+      <details class="card lower"><summary>Ohjastajan, valmentajan ja hevosen viimeaikainen kunto</summary><div id="probes"></div></details>
+    </section>
+    <section id="mallit" aria-labelledby="model-title">
+      <h2 class="section-title" id="model-title">Miten mallit oppivat?</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Mistä lisäosumat tulevat?</h3>
+          <div id="models"></div>
+        </article>
+        <article class="card">
+          <h3>Päätöspuu ja neuroverkko</h3>
+          <p><strong>CatBoost</strong> yhdistää pieniä päätöspuita. Yksi puu voi jakaa hevoset sarjatason, viime aikojen kilometriaikojen ja lähtöradan mukaan. Seuraava puu korjaa aiempien virheitä.</p>
+          <p><strong>Neuroverkko</strong> oppii, mitkä tiedot yhdessä ennakoivat voittoa. Se voi esimerkiksi oppia painottamaan nopeaa aikaa eri tavoin lyhyen ja pitkän tauon jälkeen.</p>
+          <p>Verkko lukee hevosen enintään 12 edellistä starttia aikajärjestyksessä ja vertaa hevosta muihin lähtijöihin. Uudessa mallissa yhdistetään useiden verkkojen ja päätöspuiden arviot.</p>
+          <div id="pair-test"></div>
+        </article>
+      </div>
+      <div class="half lower" id="updates">
+        <article class="card"><h3>Kuinka usein malli kannattaa opettaa?</h3><div id="cadence"></div></article>
+        <article class="card"><h3>Kauanko yhden lähdön ennuste vie?</h3><div id="runtime"></div></article>
+      </div>
+    </section>
+    <section id="aineisto" aria-labelledby="data-title">
+      <h2 class="section-title" id="data-title">Aineisto ja rajaukset</h2>
+      <article class="card" id="coverage"></article>
+      <details class="card lower"><summary>Aiemmin tallennettu historiallinen testi</summary><div id="original"></div></details>
+    </section>
+  </main>
+  <footer class="wrap">
+    <p>Ravitiedot ovat Suomen Hippoksen aineistosta. Sääennusteet perustuvat <a href="https://open-meteo.com/en/docs/previous-runs-api">Open-Meteon ennustearkistoon</a>. Tuntihavainnot on laskettu <a href="https://www.ilmatieteenlaitos.fi/avoin-data-lisenssi">Ilmatieteen laitoksen avoimesta datasta</a>. Säätiedot on yhdistetty ja käsitelty tätä tutkimusta varten (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>
+  </footer>
+  <script id="data" type="application/json"><!--DATA--></script>
+  <script type="module"><!--CODE--></script>
+</body>
+</html>

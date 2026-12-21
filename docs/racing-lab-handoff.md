@@ -1,0 +1,87 @@
+# Hippos racing research • shutdown checkpoint, 20 December 2026
+
+> Superseded on 21 December by [the local experiment report](racing-lab.md).
+> The one-time resume plans below have already run. This file records the earlier checkpoint only.
+> A fresh count of the same compressed snapshot confirms 99,628 fields. The 99,670 estimate below was incorrect.
+
+**Paused for the owner at 22:36 UTC (21 December 00:36 Helsinki). Safe to shut down.** All local workers exited. The live service, database, collector, predictor, odds schedule and release were left alone. There is no scheduled restart. Resume when asked. Main was at `462ae1b` with a clean starting tree. Preserve the local uncommitted `scripts/racing_lab/`, `tests/test_racing_lab.py` and this handoff. No new commit, push or deployment requested. No other projects, agents or live collectors.
+
+## Resume here
+
+The owner wants ambitious empirical local research on Finnish harness races, including winner, podium, favourite, head-to-head misses, alternative models, risks, pedigree, pace, equipment, actors and new data. Their latest research addition was to compare what weather was forecast with what horses actually ran in. Keep actual observations as earlier history and for after-the-fact analysis only. The owner authorized one minimized private snapshot, already here. Do not fetch a second copy, upload private data or use current race closing odds for a live prediction. An estimated 2–4 hours of work remain, depending on compute and model choices.
+
+Everything needed for resuming fits is under ignored `data/racing-lab/`. Do not clean this folder. Private snapshot `private-20261220.jsonl.gz` SHA-256 `973f5ad24e76f1df96aa1910d67324fb446bbe5a0042135cb870e54b88faa5b2`, source watermark 147627. One read-only export, pseudonymous role IDs, no names or free text, no Veikkaus snapshots. Preserve existing file times. No production dependencies were added. Local .venv Python 3.11.9, pinned CatBoost, separate ignored packages for LightGBM 4.6.0, XGBoost 3.1.3, PyTorch 2.10.0+cu126. Use only one GPU trainer at once.
+
+### First commands after restart
+
+From E:\Projektit\hippos-analyst in PowerShell, check status first. Repeat setup in each shell. Use separate shells for the following four tasks. The two tree jobs run on CPU. Respect memory and FMI limits. The commands are instructions, no process launches on boot.
+
+```powershell
+git -c safe.directory=E:/Projektit/hippos-analyst status --short --branch
+$r = 'data/racing-lab'
+$py = '.venv\Scripts\python.exe'
+$env:PYTHONPATH = (Resolve-Path "$r/packages").Path + ";" + (Resolve-Path "$r/neural").Path
+$env:OPENBLAS_NUM_THREADS = '2'
+$env:OMP_NUM_THREADS = '4'
+$env:MKL_NUM_THREADS = '2'
+```
+
+```powershell
+& $py -u -m scripts.racing_lab.neural "$r/study" "$r/sweep-resume.json" "$r/sweep"
+& $py -u -m scripts.racing_lab.models "$r/study" "$r/treeBack-resume.json" "$r/treeBack"
+& $py -u -m scripts.racing_lab.models "$r/study" "$r/catNew-resume.json" "$r/catNew"
+& $py -u -m scripts.racing_lab.stations "$r/study" "$r/fmi" --limit 525
+```
+
+- Stopped neural sweep after 11 of 26 full configurations and 2 checkpoints of shortField. 35 of 78 score sets complete. Restart plan preserves shortField epochs 6 and 9 and recomputes from initialization to save only epoch 12. **Use the restart plan once**, never rerun its original over existing files. If interrupted again, rebuild the pending list by removing completed final checkpoints and removing already saved epochs from save_at, keeping the original epochs schedule.
+- treeBack finished 6 of 9 origins. 2021, 2023 and blind 2025 remain. catNew finished 2 of 6, four remain. forest completed 9 of 9 successfully. In-progress fits start over. Checked stored JSON and numeric outputs of all four sets for finite values and no partial files. Original full plans preserved next to each folder.
+- All 438 FMI gzip files validated, latest downloaded month August 2012 working backwards. The station reader skips existing files, waits between calls, retries a lost connection once, stops for HTTP errors. Only public hourly FMI data, no race IDs. Do not bypass rate limits. Cache includes July inventories. Keep site traffic separate.
+
+After station downloads finish, run each once, checking success before moving on. Shorter 2022 onward station control is already in recent-weather. Never overwrite it.
+
+```powershell
+& $py -u -m scripts.racing_lab.observations "$r/private-20261220.jsonl.gz" "$r/study" "$r/fmi" data "$r/weather"
+& $py -u -m scripts.racing_lab.weather_analysis "$r/study" "$r/weather-results.json"
+& $py -u -m scripts.racing_lab.signals "$r/study" "$r/weather-score.json" weather
+& $py -u -m scripts.racing_lab.track_speed "$r/study" "$r/track-speed.json"
+& $py -u -m scripts.racing_lab.signals "$r/study" "$r/pace.json" pace
+& $py -u -m scripts.racing_lab.sensitivity "$r/study" "$r/sensitivity.json"
+```
+
+## Current evidence, provisional
+
+- Fresh snapshot through 20 Dec 2026 has 99,670 fields, 89,158 eligible races, 910,934 active starts, 74,072 complete price books and 88,270 unambiguous podiums. See coverage.json and inventory.json for rules. The VM retains birth dates, parents, equipment, first prize and intermediate timing references when supplied. Earlier training exports omitted them. Only 3,281 of 36,504 active horses have birth date and both parents, representing 114,335 starts. Just 390 fields have full coverage. Profile availability can reflect future selection. Exclude from primary comparison. 1,234 of 3,529 linked parents also competed. Sibling features exclude the target horse.
+- Older saved forecasts are separately in podium.json. Among 9,316 strict podiums in 2025 through 19 Dec 2026, predicted winner placed 67.49%, actual winner in predicted three 71.87%. On 7,527 strict podiums with prices those values were 65.42% and 69.52% versus 70.73% and 76.45% for the closing market. Exact trio 9.94% vs 11.90%, correct order 2.87% vs 3.61%. On 7,537 winner comparisons with outright picks, both hit 2,158, model alone 567, market alone 1,085, neither 3,727. Do not substitute these older counts for fresh study results.
+- Official current model uses prior starts’ normalized closing support, last 5 starts, up to 10 comparable, driver/trainer 100 and historical pairs. Race-day final prices are unavailable to a forecast. On 66,097 complete books with rolling fits through 2024 the price-free neural control picked 35.43%, prior prices 36.07%, current recipe 33.21%, favourite 40.29%. Market blends using closing prices are retrospective diagnostics only.
+- Development models train before 2022 and score 16,243 races in 2022–24 including 13,266 priced. Fresh CPU incumbent 6,110 correct, log loss 1.7310. sweep/rivalTeam_12 had 6,812 correct, 5,388 on priced fields, loss 1.6090. Within-field relative features gained 199 CatBoost, 163 LightGBM and 175 XGBoost winners in matched ablations. First stacking test fits 2022–23 and checks 2024. On 4,229 complete books, 1,709 winners (40.41%) vs favourite 1,701 (40.22%) and incumbent 1,512. Eight extra picks cannot establish superiority. Dedicated unordered trio 12.13% vs 11.47% sorting by win scores. No final selected-model holdout results yet.
+- Of 283 pre-race and final matched lineups, 118 of 2,802 runners changed equipment. Use previous equipment, only timestamped current declarations. 91 had earlier same meeting results genuinely observed as of T−5. Separate sparse tests on late 162 declarations showed no winner gain. On 371 fully profiled recent fields extra family signals cost 11 picks, novice gains uncertain. Of 84,599 standard split lists with a clear opening horse, that horse won 30,301 (35.8%). These are named references, not individual GPS traces. Of 78,791 recent priced starters, 19,297 galloped, 8,665 disqualified, 8,565 both, 258 winners still broke gait. Never equate a gallop with impossibility of winning.
+- Short control matched 8,182 races with a day-ahead forecast and nearby rain gauge. 816 forecast ≥0.2 mm for the scheduled hour, 390 realized, 284 unexpected wet hours. Median gauge distance 8.7 km. In 4,039 horse and discipline pairs with repeated starts on both surfaces, official heavy going added about 1.90 seconds/km relative to prior comparable form. Matched actual past weather versus past forecasts gained 24/8,745 picks (+0.27 percentage points, paired-day 95% interval roughly −0.01 to +0.56) with slightly worse log loss. No confident gain. Compare realized hour to scheduled hour, distances and same slot, and distinguish heavy going from rain. Forecasts are archived Open-Meteo previous day runs, not proof of what our service received then. FMI observations end at the stated hour.
+
+## Remaining work in order
+
+1. Resume the four tasks above. Local research modules use `python -m scripts.racing_lab.<module>`. Check README, project instructions, koodattu software, verification, visualization, UI and copy guidance when resuming. No production changes. Study and forward matrices are already built. The latter adds 30 unlabelled cards for Dec 21–23, 318 starters, with past pointers verified. These are as captured on Dec 20 and can become stale. Never look up or use their subsequent outcomes to choose forecasts. A 47-matrix prefix check passed before later feature additions. Repeat for new blocks, using recent-weather/blocks for the short weather variants.
+2. Run `& $py -u -m scripts.racing_lab.development "$r/study" "$r/development"` once all sweeps finish. Read development.csv and selectionReview.json. Distinguish trials, multiple checkpoint scores and duplicate specifications. Compare top candidates across validation loss, winner hits, stability and errors. Test a smaller balanced combination (e.g. sweep/rivalTeam_12, specials/public_12, specials/taller_9, learned/team_9, learned/heavy_mentor_12, forest/deep and possibly feedbackTrees/feedback_deep). The current development protocol scoring0.json with scoring0Stats.json is the working example for evaluate.py. For development keep dates ["2022","2024","2025"] and identical fit and test stems. Keep auxiliary place, gallop_tree, dq_tree and lead_tree. Inspect learned/bare_12, unpriced_12 and taught_12 as aligned price control arms. Avoid selecting on the late period. Specialists alone have not consistently won.
+3. Save locked.json before scoring a selected candidate in 2025–26. Use dates ["2022","2025","2027"], proposal "full" if chosen, a fit panel of earlier out-of-sample scores and test panel of counterparts trained on every eligible race before 2025. Reference is reference/incumbent then reference/incumbent25. Derive corresponding jobs from the original full JSON plans and set start 2025, end 2027, blind true, save_at [] for neural, stop_at equal to chosen epoch, preserve the original schedule epochs and seed. treeBack/tree2025 matches forest/deep. Run `& $py -u -m scripts.racing_lab.evaluate "$r/study" "$r/locked.json" "$r/evaluation.json" --weather "$r/recent-weather"`. Expect 9,552 races including 7,639 priced and 7,613 strict priced podiums. Compare same fields with paired-day uncertainty and calibration. Label it retrospective since baseline and specific exploratory controls were examined on late races. Never tune again on that test.
+4. Rolling historical comparison. Use 2–3 chosen neural variants across nine windows starting 2009-05-24, 2011, 2013, 2015, 2017, 2019, 2021, 2023, 2025 (ends next boundary, last ends 2027). Reuse held-out scores for the last window. Run `& $py -u -m scripts.racing_lab.archive "$r/study" "$r/history.json" --end 2027 --members "annual/base{year}_12" "annual/best{year}_9"` with actual matching filenames. The script adds treeBack automatically, equal initial weights then calibrates from up to four preceding years only. 88,658 races after 500 warmup. history-dev.json excludes 2025–26.
+5. Fit chosen models including placing and risk heads on all 89,158 for a private snapshot preview using forward, start 2026-12-21, end 2027, blind true, save true. Implement preview using scoring.Span and ensemble.predict with earlier parameters, no future labels, outcome-derived inputs or current odds. Check probability sums, sample eligibility, prefix alignment and model files. Keep output private and label as historical preview. If no longer useful for those dates prioritize reproducible full-data model fitting.
+6. Finish offline Finnish report (report.py, report.html, report.css, report.mjs). JS saved through confidence only. Remaining IDs are timeline, year, year-stats, years, group, breakdown, speed, rain, weather-test, sort, changes, teaching, post, pedigree, probes, coverage, original. Use existing aggregate payload. Draft command `& $py -m scripts.racing_lab.report $r "$r/proof1.html" --assessment scoring0Stats --archive history-dev --development selectionReview --pilot`. Then `& $py -m scripts.racing_lab.report $r "$r/report.html"` after results. Files use exclusive creation. Use local Playwright via system Python for desktop and phone 390/320, keyboard filters, labels, correct denominators, no overflow or errors. No external assets.
+7. Document results, methods, sources and risks. Focused test_racing_lab last passed 33 tests with optional torch. Add coverage for later changes and the preview. Run focused and full checks, verify status, review untracked code, report limits. No release.
+
+```powershell
+& $py -m unittest discover -s tests -p test_racing_lab.py
+& $py -m unittest discover -s tests
+node --check scripts/racing_lab/report.mjs
+Get-ChildItem hippos_analyst/web -Recurse -Filter *.mjs | ForEach-Object { node --check $_.FullName; if($LASTEXITCODE){throw $_.Name} }
+node --test tests/ui.test.mjs tests/photos.test.mjs tests/track-map.test.mjs
+docker --context desktop-linux compose --profile '*' config --quiet
+git -c safe.directory=E:/Projektit/hippos-analyst status --short --branch
+```
+
+## File map and research references
+
+- snapshot, inventory, dataset, blocks and podium build the data and old-score audit. Entries must align to the stored signatures. Histories update after the whole day, split by breed and monté. Separate cross-breed or discipline transfers are explicit. Do not feed sequence, archive, labels or historical result rows from the current race into a model. Historical corrections cannot be reconstructed perfectly.
+- connections, sport, strength, history, entities, pedigree, clocking, memory, circuits, opposition, matchups and feedback generate grouped inputs. These cover medians, recent and lifetime horse/driver/trainer/pair form, class, previous odds, opposition strength, lead competition, pace simulation, handicap, venue, travel proxies, qualifying starts, absences, siblings, gallop and DQ recovery, timestamped gear, and earlier out-of-sample errors. Pony clock validation recovered 19,464 times over 180 s/km. feedback uses previous dates of walk forecasts only. See final-probes.json, relatives.json, declarations.json and corrections.json.
+- models, neural, scenarios, ensemble, scoring, trios, comparisons, evaluate and archive implement choice, ranking, binary and multi-task approaches, joint trio estimates, and day-paired intervals. Per-trial metadata, logits and auxiliary scores are stored under the matching plan folder. Models include CatBoost, LightGBM, XGBoost, linear and permutation-equivariant neural networks with GRU histories. Keep predicted top three by win ranking distinct from marginal finishing probabilities.
+- Weather uses [Open-Meteo Previous Runs](https://open-meteo.com/en/docs/previous-runs-api) under its [terms](https://open-meteo.com/en/terms) and processed Ilmatieteen laitoksen avoin data, säähavaintojen tuntiarvot, [FMI licence](https://www.ilmatieteenlaitos.fi/avoin-data-lisenssi), [definitions](https://www.ilmatieteenlaitos.fi/neuvoja-havaintosuureisiin). Include attribution in output. Distinguish original floor-hour tests from observations.py ending-hour comparisons. No operational integration.
+- Relevant references reviewed include [Finnish favourite bias](https://www.taloustieteellinenyhdistys.fi/images/stories/fep/fep12011/fep12011_suhonen.pdf), [Benter](https://gwern.net/doc/statistics/decision/1994-benter.pdf), [CatBoost ranking](https://catboost.ai/docs/en/concepts/loss-functions-ranking), [Finnish trotter genetics](https://pubmed.ncbi.nlm.nih.gov/22785161/), [Swedish barefoot study](https://research.slu.se/en/publications/benefits-and-risks-of-barefoot-harness-racing-in-standardbred-tro/), [Hippos disqualifications](https://www.hippos.fi/raviurheilu/ravikilpailusaannot/juoksun-hylkaamisen-syyt/).
+- Possible data sources include [Yellow Tracker](https://www.yellowtracker.fi/), [ATG X-Labs](https://kmtid.atgx.se/), [Hippos Heila](https://www.hippos.fi/hevoskasvatus/suomen-hippos-julkisti-uudistetun-jalostusjarjestelmansa-heilan/), [Finnish broadcast GPS](https://www.sttinfo.fi/tiedote/62375523/tototvn-ja-mtvn-ravilahetyksiin-tulee-hevosten-paikannusgrafiikka?publisherId=54808465) and [tracking research](https://pmc.ncbi.nlm.nih.gov/articles/PMC3391435/). No verified right to a Finnish historical feed or to download video. Investigate permitted sectional data first. Similar efforts [Finnish bot](https://github.com/kjkalliojarvi/veikkaus_bot), [Swedish trav](https://github.com/rodtjarn/trav/blob/main/MODEL_TRAINING_GUIDE.md), [RaviNero](https://ravinero.fi/?route=about). Their performance claims are not benchmarks.
