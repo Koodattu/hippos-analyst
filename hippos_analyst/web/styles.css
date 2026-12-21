@@ -8,6 +8,7 @@
   --muted:#506473;
   --border:#d7e1e6;
   --accent:#087365;
+  --programme-width:1824px;
 }
 
 * {
@@ -1461,13 +1462,6 @@ th:last-child, td:last-child {
 }
 
 
-@media (min-width:1600px) {
-  .calendar-workspace {
-    grid-template-columns:330px minmax(0,1fr);
-    gap:30px;
-  }
-}
-
 @media (max-width:1000px) {
   .app-header {
     gap:14px;
@@ -1477,10 +1471,12 @@ th:last-child, td:last-child {
   main {
     padding:20px 18px;
   }
-  .calendar-workspace {
-    grid-template-columns:minmax(0,1fr);
-    gap:20px;
+  .filters .segmented {
+    flex:0 0 auto;
   }
+}
+
+@media (max-width:1320px) {
   .meeting-browser {
     padding:0;
   }
@@ -1497,9 +1493,6 @@ th:last-child, td:last-child {
   }
   .meeting-browser .footnote {
     margin:6px 0 0;
-  }
-  .filters .segmented {
-    flex:0 0 auto;
   }
 }
 
@@ -1599,6 +1592,11 @@ th:last-child, td:last-child {
 .watch-table table :is(th,td) { padding:6px 10px; }
 .watch-table time, .watch-table td:last-child { font-variant-numeric:tabular-nums; }
 .watch-table time, .watch-table td:last-child > span { white-space:nowrap; }
+.watch-table :is(td,th):last-child { text-align:right; }
+@media (min-width:951px) {
+  .watch-periods:has(section:first-child .watch-empty):has(section:last-child table) { grid-template-columns:minmax(0,1fr) minmax(0,2fr); }
+  .watch-periods:has(section:last-child .watch-empty):has(section:first-child table) { grid-template-columns:minmax(0,2fr) minmax(0,1fr); }
+}
 .watch-table small { margin-top:2px; }
 @media (max-width:950px) {
   .watch-periods { grid-template-columns:minmax(0,1fr); }
@@ -1675,7 +1673,7 @@ th:last-child, td:last-child {
 
 /* Data workspace: compact controls, natural page flow, explicit row actions. */
 main { padding-top: 16px; min-height: var(--preserved-height, calc(100vh - 120px)); }
-.calendar-workspace { margin: 0; gap: 8px; grid-template-columns: 280px minmax(0,1fr); }
+.calendar-workspace { margin:0; gap:8px; grid-template-columns:clamp(304px,40vw - 218px,472px) minmax(0,1fr); }
 .meeting-browser { align-self: stretch; min-width: 0; }
 .meeting-controls { position: sticky; top: 0; z-index: 3; background: #f1f5f7; padding: 0 0 8px; }
 .meeting-browser-heading { margin-bottom: 6px; gap: 6px; }
@@ -1705,10 +1703,10 @@ main { padding-top: 16px; min-height: var(--preserved-height, calc(100vh - 120px
 .race-heading p { margin: 0; }
 .race-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; }
 .race-status .freshness { font-size: 11px; white-space: nowrap; }
-@media (min-width:1001px) {
+@media (min-width:1321px) {
   html:has(.calendar-workspace) { scrollbar-gutter: auto; }
   #app:has(.calendar-workspace) { display: flex; flex-direction: column; height: 100dvh; }
-  #app:has(.calendar-workspace) > main { flex: 1; width: 100%; max-width: none; min-height: 0; margin-block: 0; overflow: hidden; padding: 16px 0 0 8px; }
+  #app:has(.calendar-workspace) > main { flex: 1; width: 100%; max-width: var(--programme-width); min-height: 0; margin-block: 0; overflow: hidden; padding: 16px 0 0 8px; }
   .calendar-workspace { height: 100%; min-height: 0; }
   .calendar-workspace > .meeting-browser,
   .calendar-workspace > .selected-race { height: 100%; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; }
@@ -1720,7 +1718,7 @@ main { padding-top: 16px; min-height: var(--preserved-height, calc(100vh - 120px
 .table-scroll { border: 1px solid var(--border); border-radius: 6px; background: #fff; }
 .race-detail > #race-table > .table-scroll { border-left: 0; border-right: 0; border-radius: 0; }
 table { font-size: 13px; }
-th { font-size: 11px; letter-spacing: .2px; text-transform: none; }
+th { font-size: 12px; letter-spacing: 0; text-transform: none; }
 th,td,th:first-child,td:first-child,th:last-child,td:last-child { padding: 10px 12px; }
 th:has([data-sort]) { padding: 0; }
 th [data-sort] { width: 100%; display: flex; align-items: center; gap: 8px; padding: 12px; background: transparent; color: inherit; font-size: inherit; font-weight: 600; text-align: left; white-space: nowrap; }
@@ -1728,6 +1726,30 @@ th [data-sort] span { color: var(--muted); }
 th [aria-label]:hover { background: #d6eeec; }
 th[aria-sort=ascending],th[aria-sort=descending] { color: var(--green); background: #d6eeec; }
 th button:focus-visible { outline-offset: -3px; }
+@media (min-width:761px) {
+  /* Keep the sort indicator on the inside of a numeric column. */
+  th.numeric [data-sort] { flex-direction:row-reverse; gap:5px; }
+  th.numeric { width:1%; }
+  .directory-table th.numeric { width:9%; }
+  .activity-table .start-prize { white-space:nowrap; }
+  .leaderboard thead th.numeric:not(:first-child) { width:14%; }
+  .leaderboard tbody th { white-space:normal; overflow-wrap:anywhere; }
+  .prediction-results-table th.numeric { width:9%; }
+  .prediction-results-table td:not(.numeric) { white-space:normal; overflow-wrap:anywhere; }
+  :is(.directory-table,.activity-table,.leaderboard,.prediction-results-table,.coverage-table,.runner-table,.track-meetings table)
+    > tbody > tr:nth-child(even of :not(.horse-preview)):not(:hover,:focus-within,.expanded) { background:#f6f9fa; }
+}
+@media (min-width:1200px) {
+  .table-scroll:has(> :is(.directory-table,.leaderboard,.coverage-table,.prediction-results-table,.activity-table)):not(.horse-preview *) {
+    overflow:visible;
+  }
+  :is(.directory-table,.leaderboard,.coverage-table,.prediction-results-table,.activity-table) > thead:not(.horse-preview *) {
+    position:sticky; top:56px; z-index:2;
+  }
+  :is(.directory-table,.leaderboard,.coverage-table,.prediction-results-table,.activity-table) > tbody > tr {
+    scroll-margin-top:44px;
+  }
+}
 td small { font-size: 11px; line-height: 1.45; margin-top: 4px; }
 .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .identity-cell,.number-cell { display: flex; align-items: center; gap: 7px; }
@@ -1779,17 +1801,21 @@ tr.expanded { background: #d9efef; }
 .horse-activity-layout { display: grid; grid-template-columns: minmax(0,1fr) 250px; gap: 24px; }
 .horse-facts { padding: 14px 18px; border-left: 1px solid var(--border); }
 .horse-facts h3 { margin: 0 0 14px; font-size: 16px; }
+.horse-facts small { display:block; font-size:12px; color:var(--muted); }
 .horse-background { margin: 12px 0 24px; }
 .pagination { margin: 14px 0; }
-@media (min-width:1600px) { .calendar-workspace { grid-template-columns:300px minmax(0,1fr); } }
+@media (min-width:1321px) {
+  .quick-races { padding-inline:10px; gap:2px; }
+  .quick-races a { flex:1 0 24px; min-width:24px; max-width:38px; font-size:12px; }
+}
 @media (max-width:1100px) {
   .horse-activity-layout { grid-template-columns:minmax(0,1fr); }
   .horse-facts { border-left:0; border-top:1px solid var(--border); }
   .horse-facts dl { display:grid; grid-template-columns: auto 1fr; gap:10px 20px; }
   .horse-facts dt { margin:0; }
-  .runner-preview-layout { grid-template-columns:minmax(0,1fr); }
 }
-@media (max-width:1000px) {
+@media (max-width:1320px) {
+  #app:has(.calendar-workspace) > main { padding-inline:8px; }
   .calendar-workspace { grid-template-columns:minmax(0,1fr); gap:16px; }
   .meeting-controls { position:static; }
   #calendar-filter .segmented { justify-content:start; }
@@ -1818,7 +1844,7 @@ tr.expanded { background: #d9efef; }
   .page-heading h1 { font-size:24px; }
 }
 
-.preview-content { width: var(--preview-width); max-width: 100%; position: sticky; left: 16px; }
+.preview-content { container-type:inline-size; width: var(--preview-width); max-width: 100%; position: sticky; left: 16px; }
 
 /* Venue profiles share the archive's typography and local-only navigation. */
 .analytics-view { max-width:1440px; margin-inline:auto; }
@@ -1846,7 +1872,7 @@ tr.expanded { background: #d9efef; }
 
 .tracks-workspace { display:grid; grid-template-columns:minmax(340px,0.82fr) minmax(0,1.18fr); gap:16px; align-items:start; }
 .track-results { min-width:0; }
-.track-directory { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr)); gap:10px; align-items:start; }
+.track-directory { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr)); gap:10px; }
 .track-map-panel { position:sticky; top:calc(var(--nav-clearance) + 20px); border:1px solid var(--border); border-radius:10px; padding:20px; background:#e6eef2; }
 .track-map-heading { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:baseline; justify-content:space-between; }
 .track-map-heading h1 { font-size:24px; margin:0; }
@@ -1873,14 +1899,14 @@ tr.expanded { background: #d9efef; }
 .track-card-next { display:flex; align-items:center; gap:5px; margin-top:3px; }
 .track-card-next svg { width:14px; height:14px; }
 .track-photo { margin:0; min-width:0; }
-.track-photo img { display:block; width:100%; height:auto; }
+.track-photo img { display:block; width:100%; max-height:40vh; object-fit:contain; }
 .track-photo figcaption { padding:10px 14px; color:var(--muted); font-size:11px; line-height:1.6; background:#edf3f6; overflow-wrap:anywhere; }
 .track-photo figcaption svg { width:12px; height:12px; }
 .track-photo figcaption span { display:block; }
 .track-photo figcaption a,.track-links a,.track-sources a { text-decoration:underline; text-underline-offset:3px; }
 .track-profile { display:grid; grid-template-columns:minmax(260px,1fr) minmax(0,1.4fr); gap:32px; align-items:start; margin-bottom:32px; }
 .track-profile h2 { margin-top:0; }
-.track-facts dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:12px 20px; font-size:14px; }
+.track-facts dl { display:grid; grid-template-columns:fit-content(45%) minmax(0,1fr); gap:12px 20px; font-size:14px; }
 .track-facts dt { color:var(--muted); }
 .track-facts dd { margin:0; overflow-wrap:anywhere; }
 .track-links { display:flex; flex-wrap:wrap; gap:16px; margin:22px 0; font-size:13px; }
@@ -1932,7 +1958,7 @@ tr.expandable:focus-visible { outline: 2px solid var(--green); outline-offset: -
 .horse-recent .odds-history h3 { margin-bottom: 4px; font-size: 12px; }
 .horse-recent .odds-history li { margin: 4px 0; font-size: 12px; }
 .horse-recent .odds-history strong { min-width: 0; margin-right: 8px; }
-@media (max-width:1200px) {
+@container (max-width:1230px) {
   .runner-preview-layout,.runner-preview-layout.without-history { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .horse-recent { grid-column:1 / -1; }
   .compact-person { border-left:0; border-top:1px solid #b4d2da; padding:10px 0 0; }
@@ -1976,8 +2002,8 @@ tr.expandable:focus-visible { outline: 2px solid var(--green); outline-offset: -
 
 /* Race programme */
 body { font-variant-numeric:tabular-nums; }
-main { max-width:1440px; }
-.app-header { gap:16px; padding:6px 18px; min-height:56px; }
+main { max-width:1320px; }
+.app-header { gap:16px; padding:6px max(18px, (100% - var(--programme-width)) / 2 + 12px); min-height:56px; }
 .app-header .nav-link { border-radius:5px; padding-inline:10px; }
 .nav-link:focus-visible,.brand:focus-visible { outline-color:white; outline-offset:0; }
 .brand-mark { color:#82e3cc; }
@@ -2026,6 +2052,35 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 .runner-table .finish { text-align:center; }
 .runner-table .odds-cell { min-width:0; }
 .runner-table .form-cell { min-width:0; }
+@media (min-width:761px) {
+  .runner-table > thead th:has([data-sort=placing]) { width:1%; }
+  .runner-table th [data-sort=number] { justify-content:center; flex-direction:row; }
+  .runner-table .driver { min-width:100px; }
+  .runner-table .odds-cell:has(small:only-of-type) { padding-top:27px; }
+  .runner-table .prediction-cell { background:rgb(8 115 101 / 4%); }
+  .runner-table .prediction-cell.net { background:rgb(117 56 143 / 4%); }
+  .runner-table .person-link { max-width:100%; }
+}
+@media (min-width:761px) and (max-width:1599px) {
+  .runner-table th [data-sort] { font-size:11px; gap:3px; }
+  .runner-table > thead th [data-sort], .runner-table > tbody > tr[data-runner] > td { padding-inline:4px; }
+  .runner-table .form-cell { width:1%; }
+  .runner-form { align-items:start; }
+}
+@media (min-width:1600px) {
+  .runner-form { display:grid; grid-template-columns:repeat(5,1fr); align-items:start; }
+  .runner-form li { min-width:max-content; }
+  .runner-table .form-cell { width:23%; }
+  .runner-table > thead th.numeric { width:7%; }
+  .runner-table > thead th:has([data-sort=number]) { width:1%; }
+  .runner-table > tbody > tr[data-runner] > td, .runner-table th [data-sort] { padding-inline:10px; }
+  .runner-table > tbody > tr[data-runner] > td { font-size:14px; }
+  .race-detail { overflow:visible; }
+  #race-table > .table-scroll { overflow:visible; }
+  .runner-table td.chevron-cell { background:inherit; }
+  .runner-table > thead { position:sticky; top:0; z-index:2; }
+  .runner-table > tbody > tr { scroll-margin-top:44px; }
+}
 #save-feedback:not(:empty) { padding:5px 12px; font-size:13px; }
 .activity-filter,.activity-filter label,.horse-activity-layout > section { min-width:0; }
 .activity-filter select { max-width:100%; }
@@ -2047,7 +2102,7 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
   .app-header { gap:4px; padding-inline:8px; }
   .app-header .nav-link { padding-inline:6px; }
 }
-@media (max-width:1000px) {
+@media (max-width:1320px) {
   .filter-toggle { display:block; font-size:12px; color:var(--green); background:white; border:1px solid var(--border); border-radius:4px; }
   .filter-toggle[aria-expanded=true] { color:white; background:var(--green); }
   .meeting-controls:has(.filter-toggle[aria-expanded=false]) #calendar-filter { display:none; }
@@ -2237,6 +2292,12 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 .measured.net strong,.prediction-cell.net { color:#75388f; }
 .net .measure { fill:#75388f; }
 .live-comparison { margin-top:12px; }
+@media (min-width:761px) {
+  .live-comparison .measured { grid-template-columns:10rem 1fr 8rem 6rem; }
+  .live-comparison .measured .measure { grid-area:1/2; height:12px; }
+  .live-comparison .measured small { grid-area:1/3; text-align:right; font-size:14px; }
+  .live-comparison strong { grid-area:1/4; }
+}
 .measured small { color:var(--muted); font-size:12px; grid-area:2/1/3/-1; }
 .measured .measure { grid-area:3/1/4/-1; margin:3px 0 2px; }
 .mode-records { margin-top:12px; }
