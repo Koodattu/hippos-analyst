@@ -115,6 +115,8 @@ def convert(source, target, pack, predictions, generation):
     require(packing.enabled(source) != pack, 'Choose the opposite conversion direction.')
     if predictions and 'fieldnet' in schema(source):
         target.execute(prediction_store.FIELDNET_SCHEMA)
+    if predictions and 'cat5' in schema(source):
+        target.execute(prediction_store.CAT5_SCHEMA)
     tables = schema(target)
     if pack:
         require(schema(source) == tables, 'Unexpected source schema. Use the matching application version.')

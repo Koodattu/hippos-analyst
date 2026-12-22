@@ -24,7 +24,7 @@ def score_field(group, prediction, report):
     if group['signature'] != prediction['signature']:
         return None, 'changed_field'
     body = json.loads(prediction['body'])
-    if body['mode'] in ('forecast','neural'):
+    if body['mode'] in prediction_store.LIVE:
         start = body.get('scheduled_at')
         race = group['race']
         actual = features.scheduled_at(dict(race,plannedTime=race.get('actualTime')))
@@ -139,16 +139,20 @@ def paired_forecasts(archive, db, models, start, end, version):
     summary = dict(races=0, neural=0, cat=0, market=0, saved=0)
     source = 'prediction_keys' if packing.enabled(db) else 'predictions'
     first,last = db.execute(f"""SELECT min(date),max(date) FROM {source}
-        WHERE mode='neural' AND date BETWEEN ? AND ?""", (start,end)).fetchone()
+        WHERE mode IN ('neural','cat5') AND date BETWEEN ? AND ?""", (start,end)).fetchone()
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='cat5'").fetchone():
+        summary['expanded'] = dict(races=0, neural=0, cat5=0, cat=0, market=0, saved=0)
     if not first:
         return summary
     saved = defaultdict(dict)
     for row in db.execute("""SELECT * FROM predictions WHERE id IN (
             SELECT max(id) FROM predictions WHERE date BETWEEN ? AND ?
-            AND (mode='neural' OR (mode='forecast' AND (? IS NULL OR model_id=?)))
+            AND (mode IN ('neural','cat5') OR (mode='forecast' AND (? IS NULL OR model_id=?)))
             GROUP BY date,track,number,mode)""", (first,last,version,version)):
         saved[row['date'],row['track'],row['number']][row['mode']] = row
-    pairs = {key:pair for key,pair in saved.items() if len(pair)==2}
+    pairs = {key:pair for key,pair in saved.items() if 'forecast' in pair and 'neural' in pair}
+    if 'expanded' in summary:
+        summary['expanded']['saved'] = sum('cat5' in pair for pair in saved.values())
     summary['saved'] = sum('neural' in pair for pair in saved.values())
     if not pairs:
         return summary
@@ -170,6 +174,17 @@ def paired_forecasts(archive, db, models, start, end, version):
             summary['neural'] += neural['hit_credit']
             summary['cat'] += cat['hit_credit']
             summary['market'] += cat['market_credit']
+            if 'cat5' in pair and 'expanded' in summary:
+                row = pair['cat5']
+                cutoff = json.loads(row['body'])['training_end']
+                tree, _ = score_field(group, row, dict(feature_version=4, splits=dict(train=dict(end=cutoff))))
+                if tree:
+                    common = summary['expanded']
+                    common['races'] += 1
+                    common['neural'] += neural['hit_credit']
+                    common['cat5'] += tree['hit_credit']
+                    common['cat'] += cat['hit_credit']
+                    common['market'] += cat['market_credit']
     return summary
 
 

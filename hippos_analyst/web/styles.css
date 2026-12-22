@@ -2059,6 +2059,9 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
   .runner-table .odds-cell:has(small:only-of-type) { padding-top:27px; }
   .runner-table .prediction-cell { background:rgb(8 115 101 / 4%); }
   .runner-table .prediction-cell.net { background:rgb(117 56 143 / 4%); }
+  .runner-table .prediction-cell.v5 { background:rgb(150 81 17 / 4%); }
+  .runner-table.triple th :is([data-sort=cat5],[data-sort=prediction]) { white-space:normal; text-align:right; }
+  .runner-table.triple .form-cell { width:1%; }
   .runner-table .person-link { max-width:100%; }
 }
 @media (min-width:761px) and (max-width:1599px) {
@@ -2080,6 +2083,22 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
   .runner-table td.chevron-cell { background:inherit; }
   .runner-table > thead { position:sticky; top:0; z-index:2; }
   .runner-table > tbody > tr { scroll-margin-top:44px; }
+}
+@media (min-width:1600px) and (max-width:1800px) {
+  #race-table > .table-scroll:has(.runner-table.triple) { overflow-x:auto; }
+}
+@media (min-width:761px) and (max-width:1800px) {
+  .runner-table.triple > thead th [data-sort], .runner-table.triple > tbody > tr[data-runner] > td { padding-inline:4px; }
+  .runner-table.triple th [data-sort] { font-size:11px; gap:2px; }
+  .runner-table.triple .runner-form { display:flex; gap:2px; }
+  .runner-table.triple .runner-form li { min-width:32px; white-space:nowrap; flex:1 0 auto; }
+  .runner-table.triple .runner-form strong { padding-inline:2px; font-size:12px; }
+  .runner-table.triple .runner-form :is(span,small) { font-size:10px; }
+}
+@media (min-width:761px) and (max-width:1450px) {
+  .runner-table.triple > thead th [data-sort], .runner-table.triple > tbody > tr[data-runner] > td { padding-inline:3px; }
+  .runner-table.triple .driver { min-width:88px; }
+  .runner-table.triple .runner-name { min-width:128px; }
 }
 #save-feedback:not(:empty) { padding:5px 12px; font-size:13px; }
 .activity-filter,.activity-filter label,.horse-activity-layout > section { min-width:0; }
@@ -2291,6 +2310,8 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 .measured.market strong { color:#354fa3; }
 .measured.net strong,.prediction-cell.net { color:#75388f; }
 .net .measure,.measure.net { fill:#75388f; }
+.measured.v5 strong,.prediction-cell.v5 { color:#965111; }
+.v5 .measure,.measure.v5 { fill:#965111; }
 .live-comparison { margin-top:12px; }
 @media (min-width:761px) {
   .live-comparison .measured { grid-template-columns:10rem 1fr 8rem 6rem; }
@@ -2319,7 +2340,18 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 @media (max-width:760px) {
   .panel,.inventory { padding:12px; }
   .runner-table.dual .form-cell { grid-column:1/-1; }
-  .runner-table.dual .prediction-cell.net { grid-area:4/2; }
+  .runner-table.dual .prediction-cell.first { grid-area:4/2; }
+  .runner-table.triple tbody > tr[data-runner] { grid-template-columns:30px repeat(3,minmax(0,1fr)) 60px; }
+  .runner-table.triple :is(.runner-name,.driver) { grid-column-end:5; }
+  .runner-table.triple :is(.finish,.pace) { grid-column:5; }
+  .runner-table.triple .prediction-cell { grid-area:4/4; }
+  .runner-table.triple .prediction-cell.net { grid-column:2; }
+  .runner-table.triple td.prediction-cell::before { font-size:10px; white-space:normal; line-height:1.15; }
+  .runner-table.triple .prediction-cell.v5 { grid-column:3; }
+  .runner-table.triple .odds-cell { grid-area:4/5; }
+  .runner-table.triple .form-cell { grid-column:1/-1; }
+  .runner-table.triple .distance { grid-area:5/1/6/3; }
+  .runner-table.triple .prize { grid-area:5/3/6/6; }
   .runner-table.dual .prediction-cell { grid-area:4/3; }
   .runner-table.dual .odds-cell { grid-area:4/4; }
   .runner-table.dual .distance { grid-area:5/1/6/3; }
@@ -2351,6 +2383,7 @@ a:hover { text-decoration:underline; text-underline-offset:3px; }
 .study-table { --metrics:1; }
 .study-table.metrics-2 { --metrics:2; }
 .study-table.metrics-3 { --metrics:3; }
+.study-table.metrics-4 { --metrics:4; }
 .study-row { display:grid; grid-template-columns:1fr .65fr repeat(var(--metrics),1.4fr); align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--border); text-align:right; }
 .study-row>:first-child { text-align:left; overflow-wrap:anywhere; }
 .study-row span:has(svg) { display:grid; grid-template-columns:1fr 54px; align-items:center; gap:6px; }

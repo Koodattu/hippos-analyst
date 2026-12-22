@@ -20,6 +20,8 @@ from . import adaptive, packing, prediction_features as features, prediction_sto
 
 
 def identity(info):
+    if 'models' not in info:
+        return 'rank5-' + info['sha256'][:16]
     return 'fieldnet-' + info['models']['six']['sha256'][:16]
 
 
@@ -64,35 +66,54 @@ def fields(db, info, now):
             yield group
 
 
+def cat5_state(db):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='cat5'").fetchone():
+        manifest, refreshed, decision = db.execute('SELECT manifest,refreshed,decision FROM cat5').fetchone()
+        info = json.loads(manifest)
+        return info, refreshed, json.loads(decision)['through'] if decision else info['through']
+
+
+def overnight():
+    return datetime.now(features.ZoneInfo('Europe/Helsinki')).hour < 5
+
+
 def pending(path):
     with closing(packing.readonly(store.path_for(path))) as saved:
         if not saved.execute("SELECT 1 FROM sqlite_master WHERE name='fieldnet'").fetchone():
             return False
         manifest, refreshed = saved.execute('SELECT manifest,refreshed FROM fieldnet').fetchone()
-        info = json.loads(manifest)
+        active = [('neural', json.loads(manifest), refreshed)]
+        tree = cat5_state(saved)
+        if tree:
+            active.append(('cat5', *tree[:2]))
         now = time.time()
+        today = adaptive.today()
+        zone = features.ZoneInfo('Europe/Helsinki')
         with closing(packing.readonly(path)) as db:
-            for g in fields(db, info, now):
-                if (
-                    now - refreshed > 12 * 3600
-                    or datetime.fromtimestamp(refreshed, features.ZoneInfo('Europe/Helsinki'))
-                    .date()
-                    .isoformat()
-                    != adaptive.today()
-                ):
+            # Even without open cards, a newly completed day can trigger validation.
+            if tree and overnight() and datetime.fromtimestamp(tree[1], zone).date().isoformat() < today:
+                if db.execute('SELECT count(*) FROM races WHERE date>? AND date<?', (tree[2], today)).fetchone()[0] >= 500:
                     return True
-                last = saved.execute(
-                    """SELECT signature FROM predictions WHERE date=? AND track=? AND number=?
-                    AND mode='neural' AND model_id=? ORDER BY id DESC LIMIT 1""",
-                    (*g['key'], identity(info)),
-                ).fetchone()
-                if not last or last[0] != g['signature']:
-                    return True
+            earliest = min((m for _, m, _ in active), key=lambda m: m['through'])
+            for g in fields(db, earliest, now):
+                for mode, info, stamp in active:
+                    if g['key'][0] <= info['through']:
+                        continue
+                    if now - stamp > 12 * 3600 or datetime.fromtimestamp(stamp, zone).date().isoformat() != today:
+                        return True
+                    last = saved.execute(
+                        """SELECT signature FROM predictions WHERE date=? AND track=? AND number=?
+                        AND mode=? AND model_id=? ORDER BY id DESC LIMIT 1""",
+                        (*g['key'], mode, identity(info)),
+                    ).fetchone()
+                    if not last or last[0] != g['signature']:
+                        return True
     return False
 
 
-def publish(path, output):
+def publish(path, output, mode='neural'):
     """Recheck the live field, clock and eligibility after rebuilding features."""
+    table = {'neural': 'fieldnet', 'cat5': 'cat5'}[mode]
     info = output['manifest']
     forecasts = {tuple(r['key']): r for r in output['cards']}
     active = report(info)
@@ -100,7 +121,7 @@ def publish(path, output):
     with closing(packing.readonly(path)) as archive, closing(store.connect(path)) as db, db:
         current = list(fields(archive, info, time.time()))
         db.execute('BEGIN IMMEDIATE')
-        if identity(json.loads(db.execute('SELECT manifest FROM fieldnet').fetchone()[0])) != active['id']:
+        if identity(json.loads(db.execute(f'SELECT manifest FROM {table}').fetchone()[0])) != active['id']:
             raise ValueError('Model replaced during batch')
         for g in current:
             card = forecasts.get(g['key'])
@@ -109,13 +130,14 @@ def publish(path, output):
             if card['numbers'] != [str(e['programNumber']) for e in g['starters']]:
                 raise ValueError('Changed runner order')
             g['history_counts'] = card['counts']
-            g['heads'] = card['heads']
+            if mode == 'neural':
+                g['heads'] = card['heads']
             now = time.time()
             if predictions.forecast_eligible(g, active, now):
-                store.save(db, active['id'], g, card['win'], 'neural', output['source'], now, active)
+                store.save(db, active['id'], g, card['win'], mode, output['source'], now, active)
                 count += 1
-        db.execute('UPDATE fieldnet SET refreshed=?', (time.time(),))
-    print(json.dumps(dict(fieldnet=active['id'], eligible=count, prepared=len(forecasts))), flush=True)
+        db.execute(f'UPDATE {table} SET refreshed=?', (time.time(),))
+    print(json.dumps({table: active['id'], 'eligible': count, 'prepared': len(forecasts)}), flush=True)
 
 
 def batch(path, work):
@@ -153,8 +175,14 @@ def batch(path, work):
     if day != adaptive.today():
         return  # Rebuild with the newly completed day on the next tick.
     publish(path, output)
+    with closing(packing.readonly(store.path_for(path))) as saved:
+        tree = cat5_state(saved)
+    if tree:
+        run('cat5', 'score', path, work, stdout=None)
+        if overnight():
+            run('cat5', 'challenge', path, work, stdout=None)
     # Leave daytime batches available for new cards and withdrawals.
-    if output.get('validate') and datetime.now(features.ZoneInfo('Europe/Helsinki')).hour < 5:
+    if output.get('validate') and overnight():
         run('live', 'validate', path, work, stdout=None)
         if (work / 'promote').exists():
             run('live', 'refit', path, work, stdout=None)

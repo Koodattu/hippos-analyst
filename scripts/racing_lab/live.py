@@ -77,6 +77,13 @@ def predict(span, work, info):
     return raw['six'], probabilities['win']
 
 
+def validation_start(data, since):
+    """Reserve whole completed days and never recycle a rejected test window."""
+    end = data.cut(data.info['before'])
+    if end - bisect_right(data.days, since) >= 500 and data.days[end - 250] > since:
+        return data.days[end - 250]
+
+
 def score(path, work, data):
     with closing(packing.readonly(store.path_for(path))) as db:
         manifest, weights, decision = db.execute('SELECT manifest,weights,decision FROM fieldnet').fetchone()
@@ -103,9 +110,7 @@ def score(path, work, data):
                 )
             )
         since = json.loads(decision)['through'] if decision else info['through']
-        # Reserve whole days for validation and never recycle a rejected test window.
-        if end - bisect_right(data.days, since) >= 500 and data.days[end - 250] > since:
-            output['validate'] = data.days[end - 250]
+        output['validate'] = validation_start(data, since)
     (work / 'cards.json').write_text(json.dumps(output, allow_nan=False))
 
 

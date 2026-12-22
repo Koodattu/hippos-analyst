@@ -166,6 +166,7 @@ export function orderEntries(entries, order, form = {}, toto = null, prediction 
     distance: entry => numericValue(entry.distance), odds: entry => numericValue(runnerMarket(entry, toto).value),
     placing: placingNumber,
     prediction: entry => runnerPrediction(entry,prediction)?.probability ?? null,
+    cat5: entry => runnerPrediction(entry,prediction?.cat5)?.probability ?? null,
     neural: entry => runnerPrediction(entry,prediction?.neural)?.probability ?? null,
     time: entry => resultNumber(entry, entry.shortKilometerTime ? 'shortKilometerTime' : 'kilometerTime'),
     prize: entry => resultNumber(entry, 'price'),

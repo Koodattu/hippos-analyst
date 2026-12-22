@@ -1,8 +1,8 @@
 # CatBoost win probabilities
 
-Implemented and locally verified 10 November 2026. Experimental probabilities are
-visible in the racecard's sortable **Voitto %** column beside the horse name.
-Expand **Mallin tulokset** for evaluation and timing. Scratches have no probability.
+Racecards show sortable **Neuroverkko**, **CatBoost V5** and **CatBoost V4**
+probabilities when available. Expand the forecast heading for each training
+cutoff and live issue time. Scratches have no probability.
 Unsupported races, missing forecasts, changed fields and stale inputs are explicit.
 Historical test predictions are labelled **Historiallinen testi**, never presented
 as forecasts saved before the race. Neither training nor prediction contacts a provider.
@@ -106,13 +106,26 @@ Archived field lists can reflect late scratches or corrections unavailable
 at the original forecast time. The replay stays fixed as new data arrives.
 The gap interval resamples whole track-days 500 times with a fixed seed.
 
-The six-way network has its own nine walk-forward fits. The December 20
+The six-way network and CatBoost V5 each have nine walk-forward fits. The December 20
 research snapshot contains additional earlier races, so its first test day
 is May 24, 2009, versus July 27 for the original CatBoost replay. Each model
 starts with 500 races. The comparison uses the 87,731 identical fields in
-both tests, including 73,053 with complete final odds. The individual
-neural run covers 88,658 fields. The deeper research CatBoost is separate
-from the deployed 44-input V4 model.
+all three tests, including 73,053 with complete final odds. The network and
+V5 each cover 88,658 fields.
+
+| First pick | Winner credits on shared races | With complete final odds |
+| --- | ---: | ---: |
+| Six-way network | 34,504 | 28,079 |
+| CatBoost V5 | 32,655 | 26,522 |
+| CatBoost V4 | 30,041 | 24,366 |
+| Final favourite | — | 29,634 |
+
+V5 uses the expanded 1,133 columns in the network's input blocks. It ranks
+starters with CPU QuerySoftMax, 600 trees of depth six and a field softmax.
+It runs alongside the original 44-input V4 ranker. The full-period numbers
+include model development races and later archive corrections. For prospective
+performance, use the separate live comparison on identical fields with complete
+odds. It retains the earlier network and V4 pair even before V5 settles.
 
 To reproduce the private bundle from the locked GPU scores, run
 `python -m scripts.racing_lab.neural_replay build ROOT SNAPSHOT CAT_RELEASE OUTPUT`
@@ -122,8 +135,12 @@ original CatBoost release. Pass the binary output on stdin to
 `python -m scripts.racing_lab.neural_replay install /data/hippos.sqlite3 SHA256`
 in the predictor only when releasing that replay. The one-time import
 checks the digest, archive watermark and paired fields, then publishes
-the scores and comparison together. Backups include both. The
-`neural_replay` rows cannot contribute to live metrics or replace live
+the scores and comparison together. For V5, repeat the build with a new output
+path and `--cat5` using the matching `stable-pc` matrix and `finalCats/expanded`
+checkpoint, metadata and preview logits. Install after the network replay.
+The importer requires the same test windows and field signatures and inserts
+the V5 seed in the same transaction. Backups include both. Neither
+`neural_replay` nor `cat5_replay` contributes to live metrics or replaces live
 forecasts. Racecards require a matching signature and starter numbers.
 
 The existing predictor checks for new race inputs every minute. A change to
@@ -139,7 +156,7 @@ Both models face the same holdout. Only a strictly better log loss and at
 least as many winner credits allow a full refit and atomic publication.
 A rejection leaves the incumbent running. The last decision marker is a local
 scheduling aid. Restoring a backup without it may repeat a rejected challenge.
-The predictor shares a limit of 1.5 CPUs and 2,304 MiB with its training worker.
+The predictor shares a limit of 1.5 CPUs and 2,880 MiB with its training worker.
 Training requires no external calls or changes to the collection budget.
 
 Weights, model records and replay probabilities live in the backed-up

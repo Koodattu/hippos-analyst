@@ -166,13 +166,13 @@ start once at boot, install `deploy/systemd/hippos-collector.service` in
 `/etc/systemd/system/`, run `systemctl daemon-reload` and
 `systemctl enable hippos-collector.service`. The unit respects saved pauses.
 
-## FieldNet in the predictor
+## FieldNet and CatBoost V5 in the predictor
 
 The predict profile includes CPU-only PyTorch. The existing watch process checks
 for an installed network once a minute. It runs one low-priority child batch at
-a time, serialized with CatBoost training. CatBoost scoring stays available.
-Set HIPPOS_FIELDNET=0 on the predictor to stop neural batches without removing
-saved forecasts. Web and collector images have no ML runtime.
+a time, serialized with V4 training. V4 scoring stays available.
+Set HIPPOS_FIELDNET=0 on the predictor to stop both expanded models without
+removing saved forecasts. Web and collector images have no ML runtime.
 
 For a new installation, prepare the private seed in the offline study workspace
 with `python -m scripts.racing_lab.seed ROOT EXPORT MATRIX WALK OUTPUT.zip`.
@@ -189,6 +189,16 @@ decision. Normal backup, restore and offline conversions include them. Installat
 refuses to overwrite an existing network. Live rows use mode neural. The five
 auxiliary scores needed for future feedback stay private. A missing or changed
 historical field contributes no model error.
+
+Install the [V5 replay and checkpoint](predictions.md) once after the network
+and its replay. No separate daemon is needed. The same batch builds the input
+matrix once, then publishes neural and V5 forecasts in order. The `cat5` table
+holds V5 weights, schema, decision and refresh timestamp. Its live predictions
+use mode `cat5`. The two models have independent validation and promotion.
+Only one trainer runs at a time. V5 streams float32 columns to a temporary file
+on the archive volume, about 4.1 GB for 911,000 starters. A fit requires that
+space plus 2 GiB free after producing features, otherwise training is deferred.
+The existing V4 model, forecast history and validation schedule remain separate.
 
 New or changed eligible lineups, a Helsinki date change or a 12-hour refresh
 trigger a full local input rebuild. Reserve at least 8 GiB free on the archive

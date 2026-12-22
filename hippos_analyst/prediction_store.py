@@ -14,6 +14,13 @@ FIELDNET_SCHEMA = """CREATE TABLE fieldnet (
     id INTEGER PRIMARY KEY CHECK(id=1), manifest TEXT NOT NULL, weights BLOB NOT NULL,
     history BLOB NOT NULL, decision TEXT, refreshed REAL NOT NULL)"""
 
+CAT5_SCHEMA = """CREATE TABLE cat5 (
+    id INTEGER PRIMARY KEY CHECK(id=1), manifest TEXT NOT NULL, weights BLOB NOT NULL,
+    decision TEXT, refreshed REAL NOT NULL)"""
+
+LIVE = ('forecast', 'neural', 'cat5')
+REPLAY = {'forecast': 'replay', 'neural': 'neural_replay', 'cat5': 'cat5_replay'}
+
 
 def path_for(database):
     return Path(database).with_suffix('.predictions.sqlite3')
@@ -73,7 +80,7 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
         raise ValueError('Invalid field probabilities')
     if any(not 0 <= p <= 1 for p in probabilities):
         raise ValueError('Invalid probability')
-    counts = (group['history_counts'] if mode == 'neural' else
+    counts = (group['history_counts'] if mode in ('neural', 'cat5') else
               [row[8 if report.get('feature_version')==4 else 7] for row in group['x']])
     body = {'model_id': model_id, 'mode': mode, 'created_at': now,
             'field_observed_at': group['field_at'], 'field_request_id': group['request_id'],
@@ -86,7 +93,7 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
                         for e, p, count in zip(group['starters'], probabilities, counts, strict=True)]}
     if mode == 'neural':
         body['heads'] = group['heads']
-    if mode in ('forecast', 'neural'):
+    if mode in LIVE:
         if not db.in_transaction:
             db.execute('BEGIN IMMEDIATE')
         prior = db.execute("""SELECT p.id,p.signature,p.body,coalesce(c.source_request,p.source_request)
@@ -113,69 +120,73 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
 
 
 def read_race(archive_db, race, entries, now=None):
-    primary = _read(archive_db, race, entries, now, 'forecast')
-    if primary['status'] not in ('unsupported','unknown_result'):
-        # A retrospective score must never stand in for a missing live model.
-        allow_replay = primary.get('mode') != 'forecast' and race.get('status') == '2'
-        neural = _read(archive_db, race, entries, now, 'neural', allow_replay=allow_replay)
-        if neural['status'] != 'unavailable':
-            if neural.get('mode') == 'neural' and primary.get('mode') in ('replay','backtest'):
-                primary = {'status': 'unavailable'}
-            primary['neural'] = neural
-    return primary
-
-
-def _read(archive_db, race, entries, now, mode, *, allow_replay=True):
     if not rolling.supported(race):
         return {'status': 'unsupported'}
-    if race.get('status') == '2' and result_reason(race,entries,check_type=False) == 'unknown_placing':
-        return {'status':'unknown_result'}
+    if race.get('status') == '2' and result_reason(race, entries, check_type=False) == 'unknown_placing':
+        return {'status': 'unknown_result'}
+    unavailable = {'status': 'unavailable'}
     filename = archive_db.execute('PRAGMA database_list').fetchone()[2]
-    path = path_for(filename) if filename else None
-    if path is None or not path.exists():
-        return {'status': 'unavailable'}
+    if not filename or not path_for(filename).exists():
+        return unavailable
     now = time.time() if now is None else now
+    key = (race['date'], str(race['trackCode']), str(race['startNumber']))
+    sig = signature(race, entries)
     try:
-        with closing(packing.readonly(path)) as db:
+        with closing(packing.readonly(path_for(filename))) as db:
             db.execute('BEGIN')
-            lookup = '''SELECT p.signature,p.body,m.report,p.id FROM predictions p
-                LEFT JOIN models m ON m.id=p.model_id
-                WHERE date=? AND track=? AND number=? AND mode=? ORDER BY p.id DESC LIMIT 1'''
-            key = (race['date'], str(race['trackCode']), str(race['startNumber']))
-            row = db.execute(lookup, (*key,mode)).fetchone()
-            if not row and allow_replay:
-                replay_mode = 'replay' if mode == 'forecast' else 'neural_replay'
-                replay = db.execute("""SELECT signature,body,model_id,created_at FROM predictions
-                    WHERE date=? AND track=? AND number=? AND mode=? ORDER BY id DESC LIMIT 1""",
-                                    (*key,replay_mode)).fetchone()
-                if replay and replay[0] == signature(race,entries):
-                    cutoff,numbers,counts,ps = json.loads(replay[1])
-                    ids = {str(e['programNumber']):str(e['horseId']) for e in entries if not e.get('absent')}
-                    if set(numbers) == set(ids) and cutoff < key[0]:
-                        return dict(status='ready',mode=replay_mode,model_id=replay[2],created_at=replay[3],
-                                    training_end=cutoff,experimental=True,runners=[
-                                        dict(horse_id=ids[n],number=n,history_count=count,probability=p)
-                                        for n,count,p in zip(numbers,counts,ps,strict=True)])
-                if mode == 'forecast':
-                    row = db.execute(lookup, (*key,'backtest')).fetchone()
-            check = None
-            if row and db.execute("SELECT 1 FROM sqlite_master WHERE name='forecast_checks'").fetchone():
-                check = db.execute('SELECT checked_at,field_observed_at FROM forecast_checks WHERE prediction_id=?',
-                                   (row[3],)).fetchone()
+            # Select IDs before decoding bodies. One snapshot for all three models.
+            latest = dict(db.execute("""SELECT mode,max(id) FROM predictions
+                WHERE date=? AND track=? AND number=? GROUP BY mode""", key))
+            live = any(mode in latest for mode in LIVE)
+            has_checks = live and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='forecast_checks'"
+            ).fetchone()
+            scores = {}
+            for family in LIVE:
+                mode = family if live else REPLAY[family]
+                if not live and family != 'forecast' and race.get('status') != '2':
+                    continue
+                if mode not in latest:
+                    continue
+                ident = latest[mode]
+                if live:
+                    scores[family] = _recorded(db, ident, sig, race, now, has_checks)
+                    continue
+                saved, body, model, created = db.execute(
+                    'SELECT signature,body,model_id,created_at FROM predictions WHERE id=?', (ident,)
+                ).fetchone()
+                if saved != sig:
+                    continue
+                cutoff, numbers, counts, ps = json.loads(body)
+                ids = {str(e['programNumber']): str(e['horseId']) for e in entries if not e.get('absent')}
+                if set(numbers) == set(ids) and cutoff < key[0]:
+                    scores[family] = dict(status='ready', mode=mode, model_id=model, created_at=created,
+                                          training_end=cutoff, experimental=True, runners=[
+                        dict(horse_id=ids[n], number=n, history_count=count, probability=p)
+                        for n, count, p in zip(numbers, counts, ps, strict=True)])
+            if not scores and 'backtest' in latest:
+                return _recorded(db, latest['backtest'], sig, race, now, False)
+            primary = scores.pop('forecast', unavailable)
+            return {**primary, **scores}
     except sqlite3.Error:
-        return {'status': 'unavailable'}
-    if not row:
-        return {'status': 'unavailable'}
-    if row[0] != signature(race, entries):
+        return unavailable
+
+
+def _recorded(db, ident, sig, race, now, has_checks):
+    saved, raw, meta = db.execute("""SELECT p.signature,p.body,m.report FROM predictions p
+        LEFT JOIN models m ON m.id=p.model_id WHERE p.id=?""", (ident,)).fetchone()
+    if saved != sig:
         return {'status': 'changed_field'}
-    body = json.loads(row[1])
-    report = json.loads(row[2]) if row[2] else {}
+    body = json.loads(raw)
+    report = json.loads(meta) if meta else {}
     kind = discipline(race)
     if kind in report.get('by_discipline', {}):
         body['test_metrics'] = report['by_discipline'][kind]
         body['evaluation_discipline'] = kind
     body.pop('heads', None)
-    if body['mode'] in ('forecast','neural') and now < (body['scheduled_at'] or now):
+    if body['mode'] in LIVE and now < (body['scheduled_at'] or now):
+        check = db.execute('SELECT checked_at,field_observed_at FROM forecast_checks WHERE prediction_id=?',
+                           (ident,)).fetchone() if has_checks else None
         checked_at, observed_at = check or (body['created_at'], body['field_observed_at'])
         if now-checked_at > 86400 or now-observed_at > 86400:
             return {'status': 'stale'}

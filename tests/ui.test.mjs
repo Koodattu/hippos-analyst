@@ -20,6 +20,25 @@ test('historical study shows unmatched cohorts without inventing market rates', 
   assert.match(study(data,'constructor',{},String),/study=year" aria-current/);
 });
 
+test('expanded live comparison uses the common cohort and retains earlier paired totals', () => {
+  const paired = {races:10,neural:3,cat:1,market:4,saved:12};
+  const html = liveComparison({...paired,expanded:{races:4,neural:3,cat5:2,cat:0,market:1,saved:6}});
+  assert.match(html,/CatBoost V5.*50\s*%.*2 \/ 4/s);
+  assert.match(html,/CatBoost V4.*0 \/ 4/s);
+  assert.match(html,/Voittajasuosikki.*1 \/ 4/s);
+  assert.match(html,/<details>.*3 \/ 10/s);
+  assert.doesNotMatch(liveComparison({...paired,expanded:{races:0,saved:1}}),/NaN|undefined|Infinity/);
+});
+
+test('V5 ordering is independent of V4 and puts scratches last', () => {
+  const entries = [1,2,3].map(n=>({programNumber:n,horseId:n,absent:n===3}));
+  const model = ps=>({status:'ready',runners:ps.map((probability,i)=>({probability,horse_id:String(i+1),number:String(i+1)}))});
+  const prediction = {...model([.8,.2,0]),cat5:model([.1,.3,.6])};
+  const order = sort=>orderEntries(entries,{sort,dir:'desc'},{},null,prediction).map(r=>r.programNumber);
+  assert.deepEqual(order('cat5'),[2,1,3]);
+  assert.deepEqual(order('prediction'),[1,2,3]);
+});
+
 test('archive comparison separates all fields from three-way comparisons with complete odds', () => {
   const stats = {n:10,hits:3,net_hits:5,matched:8,net_model_hits:3,model_hits:2,market_hits:4};
   const blocks = [{first:'2020',last:'2021',cutoff:'2019',scored:10}];
@@ -32,6 +51,12 @@ test('archive comparison separates all fields from three-way comparisons with co
   assert.match(html,/Voittajasuosikki.*50.*4 \/ 8/s);
   assert.match(html,/5 \/ 10/);
   assert.doesNotMatch(html,/NaN|undefined|Infinity|Ennen lähtöä tallennettu ennuste/);
+  Object.assign(stats,{v5_hits:4,v5_model_hits:3});
+  const expanded = study({simulation:{...simulation,...stats,v5_blocks:blocks,v5_interval:[-.3,.2],v5_model_loss:14},
+    versions:[{id:'one',train:{start:2019,end:2021,races:510,runners:2200}}]},'year',{},String);
+  assert.match(expanded,/CatBoost V5.*37,5.*3 \/ 8/s);
+  assert.match(expanded,/CatBoost V5.*4 \/ 10/s);
+  assert.doesNotMatch(expanded,/NaN|undefined|Infinity/);
 });
 
 test('podium badges identify actual top-three finishes, including ties, but never scratches or result codes', () => {

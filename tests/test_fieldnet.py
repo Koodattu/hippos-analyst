@@ -45,7 +45,7 @@ class LiveTests(unittest.TestCase):
             race.update(starters=race['entries'], x=[[0] * 9] * 2)
             store.save(db, self.cat['id'], race, [0.2, 0.8], 'forecast', 1, race['field_at'] + 1, self.cat)
 
-    def publish(self, now, token=2):
+    def publish(self, now, token=2, tree=None):
         upcoming = dict(
             self.race,
             race=dict(self.race['race'], status='0'),
@@ -55,7 +55,34 @@ class LiveTests(unittest.TestCase):
             patch.object(f, 'iter_groups', return_value=[upcoming]),
             patch.object(fieldnet.time, 'time', return_value=now),
         ):
-            fieldnet.publish(self.path, dict(cards=[self.card], manifest=self.info, source=token))
+            fieldnet.publish(self.path, dict(cards=[self.card], manifest=tree or self.info, source=token),
+                             mode='cat5' if tree else 'neural')
+
+    def test_expanded_comparison_requires_three_matching_pre_race_forecasts(self):
+        tree = dict(through=self.info['through'], races=5000, sha256='1234567890abcdef')
+        with closing(store.connect(self.path)) as db, db:
+            db.execute(store.CAT5_SCHEMA)
+            db.execute('INSERT INTO cat5 VALUES(1,?,?,NULL,0)', (json.dumps(tree), b'weights'))
+        now = self.race['field_at'] + 2
+        self.publish(now)
+        with closing(packing.readonly(self.path)) as db:
+            paired = results.evaluate(db, test_server.DAY, test_server.DAY, 'forecast')['paired']
+            self.assertEqual((paired['races'], paired['expanded']['races']), (1, 0))
+        self.card['win'] = [0.65, 0.35]
+        self.publish(now, tree=tree)
+        self.publish(now+1, 3, tree)
+        with closing(packing.readonly(self.path)) as db:
+            paired = results.evaluate(db, test_server.DAY, test_server.DAY, 'forecast')['paired']
+            self.assertEqual(paired['expanded'], dict(races=1, saved=1, neural=1, cat=0, cat5=1, market=1))
+            view = store.read_race(db, self.race['race'], self.race['entries'])
+            self.assertEqual([x['runners'][0]['probability'] for x in (view, view['neural'], view['cat5'])],
+                             [0.2, 0.8, 0.65])
+            changed = [dict(e, driverId='99') for e in self.race['entries']]
+            self.assertEqual(store.read_race(db, self.race['race'], changed)['cat5']['status'], 'changed_field')
+        plain = compact.migrate(self.path, self.path.parent / 'plain', pack=False)
+        with closing(packing.readonly(store.path_for(plain))) as db:
+            self.assertEqual(db.execute('SELECT weights FROM cat5').fetchone()[0], b'weights')
+            self.assertEqual(db.execute("SELECT count(*) FROM predictions WHERE mode='cat5'").fetchone()[0], 1)
 
     def test_replay_is_paired_by_field_and_kept_out_of_live_forecasts(self):
         old = group('2026-10-22')
