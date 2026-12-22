@@ -406,7 +406,24 @@ def seed_profiles(db, limit=10, generations=2, priority=110):
     if not 1 <= limit <= 100 or not 0 <= generations <= 2:
         raise ValueError('Use 1–100 roots and 0–2 ancestor generations')
     # Only race participants seed new roots; ancestor stubs never grow an unbounded tree.
-    roots = db.execute("""SELECT e.horse_id FROM entries e
-        WHERE NOT EXISTS (SELECT 1 FROM jobs j WHERE j.path='/horse/'||e.horse_id)
-        GROUP BY e.horse_id ORDER BY max(e.date) DESC,e.horse_id LIMIT ?""", (limit,)).fetchall()
-    return sum(enqueue_profile(db, row[0], generations, priority) for row in roots)
+    if packing.enabled(db):
+        # Drive the join from the date index. SQLite only sorts ties within
+        # one day, and the first occurrence of each identity is its latest.
+        roots = []
+        for (day,) in db.execute('SELECT DISTINCT date FROM fields ORDER BY date DESC'):
+            candidates = db.execute("""SELECT DISTINCT h.identity FROM fields f
+                JOIN runners r ON r.field=f.id JOIN actors h ON h.id=r.horse
+                WHERE f.date=? AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.path='/horse/'||h.identity)
+                ORDER BY h.identity LIMIT ?""", (day, limit))
+            for (identity,) in candidates:
+                if identity not in roots:
+                    roots.append(identity)
+                if len(roots) == limit:
+                    break
+            if len(roots) == limit:
+                break
+    else:
+        roots = [r[0] for r in db.execute("""SELECT e.horse_id FROM entries e
+            WHERE NOT EXISTS (SELECT 1 FROM jobs j WHERE j.path='/horse/'||e.horse_id)
+            GROUP BY e.horse_id ORDER BY max(e.date) DESC,e.horse_id LIMIT ?""", (limit,))]
+    return sum(enqueue_profile(db, identity, generations, priority) for identity in roots)

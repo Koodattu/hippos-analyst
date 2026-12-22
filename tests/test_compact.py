@@ -24,6 +24,31 @@ class StorageTests(unittest.TestCase):
         self.path = compact.migrate(self.path, self.path.parent / name, pack=pack)
         self.db = store.connect(self.path)
 
+    def test_profile_roots_stop_after_latest_days_and_deduplicate_identities(self):
+        older = '2025-01-01'
+        self.save('calendar', [dict(self.meeting, date=older)], day=older)
+        races = [dict(self.races[0], date=older, startNumber=str(i)) for i in range(1, 81)]
+        self.save('races', races, day=older)
+        for race in races:
+            entries = [dict(self.runner, date=older, startNumber=race['startNumber'],
+                            programNumber=str(i), horseId=str(i)) for i in range(1, 17)]
+            self.save('runners', entries, day=older, number=race['startNumber'])
+        self.save('runners', [dict(self.runner, horseId='40')])
+        self.save('runners', [dict(self.runner, startNumber='2', horseName='Alias', horseId='40'),
+                              dict(self.runner, startNumber='2', programNumber='8', horseId='50'),
+                              dict(self.runner, startNumber='2', programNumber='9', horseId='30')], number='2')
+        self.switch()
+        with self.db:
+            store.enqueue_profile(self.db, '30')
+            # The newest day suffices. A full history sort exceeds this generous instruction budget.
+            self.db.set_progress_handler(lambda: 1, 10000)
+            try:
+                self.assertEqual(store.seed_profiles(self.db, 2), 2)
+            finally:
+                self.db.set_progress_handler(None, 0)
+        self.assertEqual([r[0] for r in self.db.execute(
+            "SELECT path FROM jobs WHERE kind='profile' ORDER BY path")], ['/horse/30','/horse/40','/horse/50'])
+
     def test_selective_field_decode_keeps_omissions_types_and_empty_fields(self):
         fields = [[], [{'id': '001', 'v': None}, {'id': '1'}, {'v': False},
                        {'v': 0}, {'v': ''}, {}, {'v': ['\u00c5\0', 1.0, {'nested': True}]}], []]
