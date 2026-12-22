@@ -165,6 +165,87 @@ class TotoTests(unittest.TestCase):
         self.assertEqual(len(self.calls),4)
         self.assertEqual(toto.coverage(self.db)['pending'],0)
 
+    def add_runner(self, distance=2100):
+        data=dict(fixtures.RUNNERS[0],programNumber='8',horseName='Second',horseId='808',
+                  distance=str(distance),placing='0')
+        with self.db:
+            self.db.execute("INSERT INTO horses VALUES('808','Second',NULL,NULL,0)")
+            self.db.execute("""INSERT INTO entries(date,track,race_number,program_number,horse_id,absent,data,fetched_at)
+                VALUES(?,'H','1','8','808',0,?,?)""",(DAY,json.dumps(data),self.clock()))
+        self.runners['collection'].append(dict(self.runners['collection'][0],startNumber=8,
+            runnerId=304,horseName='Second',distance=distance))
+        self.odds['odds'].append(dict(runnerNumber=8,probable=450))
+
+    def test_checkpoint_confirms_new_scratch_once_and_keeps_old_book(self):
+        self.prepare_live()
+        self.add_runner()
+        for lead in (10000,9900,7200,7100):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+        self.clock.now=self.start-3645
+        self.auto_pass('checkpoints')
+        with self.db:
+            self.db.execute("UPDATE entries SET absent=1,data=json_set(data,'$.absent',json('true')) WHERE program_number='8'")
+        self.runners['collection'][1]['scratched']=True
+        self.odds['odds'].pop()
+        for lead in (3000,2800,1845):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+        self.assertEqual([json.loads(r[0])['scratched'] for r in self.db.execute(
+            'SELECT body FROM toto_observations ORDER BY observed_at')],[[],['8']])
+        self.assertEqual(sum('/runners' in key for key,_ in self.calls),2)
+
+    def test_checkpoint_birth_suffix_requires_matching_identified_profile(self):
+        self.prepare_live()
+        self.add_runner()
+        self.runners['collection'][0]['horseName']='Test Horse (DK)'
+        for lead in (10000,9900,7200):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+        for name in ('Other','Test Horse'):
+            with self.db:
+                self.db.execute('INSERT OR REPLACE INTO horse_profiles VALUES(?,?,?)',
+                    (HORSE_ID,json.dumps(dict(id=HORSE_ID,name=name,birthCountry='DK',ueln='752001123456789')),self.clock()))
+            self.clock.now+=120
+            self.auto_pass('checkpoints')
+            self.assertEqual(toto.coverage(self.db)['matched'],int(name=='Test Horse'))
+
+    def test_scratch_recheck_rejects_replaced_provider_runner(self):
+        self.prepare_live()
+        self.add_runner()
+        for lead in (10000,9900,7200,7100):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+        with self.db:
+            self.db.execute("UPDATE entries SET absent=1,data=json_set(data,'$.absent',json('true')) WHERE program_number='8'")
+        self.runners['collection'][1]['scratched']=True
+        self.runners['collection'][0]['runnerId']=999
+        for lead in (5000,4800,3645):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+        self.assertEqual(toto.coverage(self.db)['unmatched'],1)
+        self.assertEqual(len(self.calls),5)
+        self.assertEqual(toto.coverage(self.db)['observations'],0)
+
+    def test_checkpoint_rechecks_handicap_base_from_saved_card(self):
+        self.prepare_live()
+        self.races['collection'][0]['distance']=2080
+        for lead in (10000,9900):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+        self.assertEqual(toto.coverage(self.db)['unmatched'],1)
+        self.add_runner(2080)
+        self.auto_pass('checkpoints')
+        self.assertEqual(toto.coverage(self.db)['unmatched'],1)
+        with self.db:
+            self.db.execute("UPDATE races SET start_form='TASOITUSAJO'")
+        for lead in (7300,7200,7100):
+            self.clock.now=self.start-lead
+            self.auto_pass('checkpoints')
+        self.assertEqual(toto.coverage(self.db)['matched'],1)
+        self.assertEqual(len(self.calls),4)
+        self.assertEqual(toto.coverage(self.db)['pending'],4)
+
     def test_checkpoint_cap_includes_probes_and_preserves_hippos_slots(self):
         self.prepare_live()
         with self.db:

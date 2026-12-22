@@ -38,11 +38,26 @@ an older source time. A late response cannot count for that checkpoint.
 Each price request rechecks the saved field and scratches against Hippos.
 An earlier pilot observation stays in its original window. Unattempted
 pilot runner checks for the late window move to the new schedule.
-When the provider adds a two-letter registry suffix, the complete base
-name must still match and the [UELN issuing registry](https://www.ueln.net/ueln-presentation/rules-of-attribution-of-the-ueln)
-must independently confirm the suffix. Birthplace and current registration
-are insufficient. Unmatched fields can be rechecked against local records
-for one hour while still in their window, without another runner request.
+When the provider adds a two-letter country suffix, the complete base name
+must match. The [UELN issuing registry](https://www.ueln.net/ueln-presentation/rules-of-attribution-of-the-ueln)
+normally confirms the suffix. Checkpoint jobs also accept a recognized birth
+country on a profile with the exact base name, matching Hippos ID and a
+valid-format UELN from a known registry. This requires multiple runners,
+unique local names and identities and the usual complete field checks.
+Unmatched fields can be rechecked against local records for one hour while
+still in their window, without another runner request.
+
+For tasoitusajo, the provider may give the shortest starting distance
+while Hippos quotes a longer band. Both must occur in the field and the
+bands must be spaced in multiples of 20 metres. The collector can reconsider
+a distance rejection from the saved card while the race is upcoming.
+Every runner's individual distance still has to agree.
+
+After an additional Hippos withdrawal the worker can request one fresh
+runner list per matched checkpoint race under the same budget and pacing.
+It requires the same program numbers, provider runner IDs and Hippos IDs,
+and agreement on withdrawals. Earlier observations retain their original
+scratch lists. A further disagreement blocks the remaining prices.
 Only OPEN races and OPEN or CONNECTED win pools qualify. Missing, changed
 or withdrawn fields, unknown states, a missed window or an exhausted
 budget can leave a gap. The worker never clears a provider or operator stop.
@@ -56,6 +71,42 @@ hundredths, runner links, scratches, pool state, observation window and
 timestamps. The odds do not feed the live predictor. Future comparisons
 must use only data available at the prediction cutoff and compare complete
 matched fields. Historical final prices cannot recreate earlier prices.
+
+## Private market comparison
+
+Run the aggregate report on demand inside the current web container.
+It opens the paired databases read-only and has no provider or public API.
+Omit the date arguments for the full checkpoint period. Dates are inclusive
+Finnish meeting dates.
+
+```sh
+docker compose exec -T web python -m hippos_analyst.market_report --db /data/hippos.sqlite3 --from 2026-12-21 --to 2026-12-22
+```
+
+The denominator is the automatic target list. A complete book has a positive
+price for every active horse with matching program number and ID, the same
+scratch list, and receipt and source times before the checkpoint. The safety
+margin is five minutes before actual start when known. Upcoming windows are
+separate from missed ones. Diagnostics count issues at target, observation
+and result level and can overlap. An unsettled race can show price movement
+but contributes no wins. Manual and pilot prices are excluded.
+
+Each comparison uses identical races for its candidates. The report uses
+the latest available live forecast at each scheduled cutoff, matching field
+signatures, earlier training and calibration dates, and a single verified
+winner. It never substitutes replay scores. `forecast` is the original live
+CatBoost stream, `cat5` is V5 and `neural` is FieldNet. The combined group
+requires both V5 and FieldNet. Blends are arithmetic means with equal weights.
+Toto probabilities are normalized reciprocal prices. Disagreements require
+disjoint favourite sets. The trend baseline extrapolates half the change in
+log probability from 60 minutes to the later snapshot, then normalizes.
+Only the separate retrospective benchmark uses final Hippos prices.
+
+`same_races_all_four` compares the four market checkpoints on a common sample.
+Top-pick rates are fractions, with equal credit split across tied favourites.
+Lower log loss and multiclass Brier score are better. Small samples and
+selective coverage limit conclusions. Rerun after new results or corrections.
+No prices, individual picks or identifiers are published or used for training.
 
 ## Original manual pilot
 

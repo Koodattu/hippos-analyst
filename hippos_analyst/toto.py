@@ -170,35 +170,46 @@ REGISTRIES = {'040':'at','056':'be','124':'ca','208':'dk','233':'ee','246':'fi',
               '756':'ch','826':'gb','840':'us'}
 
 
-def registry_name(db, horse_id, local, provider):
+def registry_name(db, horse_id, local, provider, *, allow_birth=False):
     if not provider.startswith(local+' ('):
         return False
-    profile = db.execute("SELECT json_extract(data,'$.ueln') FROM horse_profiles WHERE horse_id=?",
-                         (horse_id,)).fetchone()
-    if not profile or not isinstance(profile[0],str) or not re.fullmatch('[0-9]{6}[0-9A-Za-z]{9}',profile[0]):
+    row = db.execute("SELECT data FROM horse_profiles WHERE horse_id=?", (horse_id,)).fetchone()
+    profile = json.loads(row[0]) if row else {}
+    ueln = profile.get('ueln')
+    if not isinstance(ueln,str) or not re.fullmatch('[0-9]{6}[0-9A-Za-z]{9}',ueln):
         return False
-    code = REGISTRIES.get(profile[0][:3])
-    return bool(code and provider == f'{local} ({code})')
+    code = REGISTRIES.get(ueln[:3])
+    if code and provider == f'{local} ({code})':
+        return True
+    # Toto can use country of birth even for a horse registered elsewhere.
+    # Require the profile itself to corroborate both the name and Hippos ID.
+    birth = str(profile.get('birthCountry')).lower()
+    return bool(allow_birth and code and birth in REGISTRIES.values()
+                and provider == f'{local} ({birth})' and str(profile.get('id')) == str(horse_id)
+                and normalized_name(profile.get('name') or '') == local)
 
 
 def matched_runners(db, context, records):
-    local = {str(r['program_number']): dict(r) for r in db.execute(
+    local = {str(r['program_number']): (r['horse_id'],json.loads(r['data'])) for r in db.execute(
         'SELECT program_number,horse_id,data FROM entries WHERE date=? AND track=? AND race_number=?',
         (context['date'], context['track'], context['number']))}
     if not records or set(local) != {r['startNumber'] for r in records}:
         return None
     matched = []
+    names = [normalized_name(data['horseName']) for _,data in local.values()]
+    allow_birth = (context.get('checkpoints') and len(names)>1 and len(set(names))==len(names)
+                   and len({key for key,_ in local.values()})==len(names))
     for r in records:
-        entry = local[r['startNumber']]
-        data = json.loads(entry['data'])
+        horse_id,data = local[r['startNumber']]
         if context.get('automatic') and data.get('absent') != r['scratched']:
             return None
         if str(data.get('distance')) != r['distance']:
             return None
         name, provider = normalized_name(data['horseName']),normalized_name(r['horseName'])
-        if name != provider and not (context.get('automatic') and registry_name(db,entry['horse_id'],name,provider)):
+        if name != provider and not (context.get('automatic') and registry_name(
+                db,horse_id,name,provider,allow_birth=allow_birth)):
             return None
-        matched.append({**r, 'horse_id': entry['horse_id']})
+        matched.append({**r, 'horse_id': horse_id})
     return matched
 
 
@@ -234,6 +245,8 @@ def plan(db, today, now, *, checkpoints=False):
                       AND json_extract(context,'$.automatic')=1 AND json_extract(context,'$.checkpoints') IS NULL
                       AND json_extract(context,'$.date') BETWEEN ? AND ?""",(SETUP_LEAD,today,end))
     reconcile_fields(db,today,end,now)
+    if checkpoints:
+        check_withdrawals(db,today,end,now)
     meetings = {}
     for day,track,number,start,fetched in upcoming(db,today,end):
         if now+600 < start and now-86400 <= fetched <= now:
@@ -267,18 +280,43 @@ def plan(db, today, now, *, checkpoints=False):
 def add_late_fields(db, day, track, starts, now):
     """New Hippos fields can use the meeting's saved race list without a new GET."""
     from .report_index import head
-    known = dict(db.execute('SELECT number,card_id FROM toto_targets WHERE date=? AND track=?',(day,track)))
-    missing = [n for n in starts if n not in known]
-    card = next((v for v in known.values() if v),None)
-    if not missing or not card:
+    known = {n:note for n,note in db.execute(
+        'SELECT number,note FROM toto_targets WHERE date=? AND track=?',(day,track))}
+    missing = [n for n in starts if n not in known or known[n]=='distance']
+    if not missing:
+        return
+    # Even a meeting with only rejected races has a completed discovery job.
+    saved = db.execute("""SELECT json_extract(context,'$.card_id') FROM jobs
+        WHERE path GLOB 'toto:/card/*/races' AND status='done' AND json_extract(context,'$.automatic')=1
+        AND json_extract(context,'$.date')=? AND json_extract(context,'$.track')=?""",(day,track)).fetchone()
+    card = saved[0] if saved else None
+    if not card:
         return
     races,_ = head(db,f'toto:/card/{card}/races')
     if not races:
         return
-    db.executemany('INSERT INTO toto_targets(date,track,number) VALUES(?,?,?)',
+    db.executemany('INSERT OR IGNORE INTO toto_targets(date,track,number) VALUES(?,?,?)',
                    ((day,track,n) for n in missing))
     link_races(db,dict(date=day,track=track,numbers=missing,automatic=True,checkpoints=True,card_id=card),
                races,now)
+
+
+def check_withdrawals(db, first, last, now):
+    """Reconfirm a changed scratch list once, leaving the original observations intact."""
+    for raw,context in db.execute("""SELECT t.runners,j.context FROM toto_targets t
+            JOIN jobs j ON j.path='toto:/race/'||t.race_id||'/runners@late'
+            WHERE t.date BETWEEN ? AND ? AND t.match_status='matched'
+            AND json_extract(j.context,'$.checkpoints')=1 AND j.status='done'
+            AND json_extract(j.context,'$.start')>? AND t.pool_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM jobs q WHERE q.path='toto:/race/'||t.race_id||'/runners@scratch')""",
+            (first,last,now+300+MIN_DELAY)).fetchall():
+        c = json.loads(context)
+        previous = json.loads(raw)
+        scratches = {r['startNumber'] for r in previous if r['scratched']}
+        absent = {n for n, in db.execute("""SELECT program_number FROM entries
+            WHERE date=:date AND track=:track AND race_number=:number AND absent=1""",c)}
+        if scratches < absent and len(absent)<len(previous):
+            enqueue(db,f"/race/{c['race_id']}/runners@scratch",'toto_runners',dict(c,refresh_scratch=True))
 
 
 def reconcile_fields(db, first, last, now):
@@ -403,6 +441,17 @@ def target(db, c):
 
 def save_runners(db, c, records, matched, now):
     from .store import encode
+    if c.get('refresh_scratch'):
+        previous = json.loads(target(db,c)['runners'])
+        def identities(rows):
+            return {(r['startNumber'],r['runnerId'],r['horse_id']) for r in rows}
+        if matched and identities(previous)==identities(matched):
+            db.execute("UPDATE toto_targets SET runners=?,runners_at=? WHERE race_id=?",
+                       (encode(matched),now,c['race_id']))
+        else:
+            db.execute("UPDATE toto_targets SET match_status='unmatched',note='field_changed' WHERE race_id=?",
+                       (c['race_id'],))
+        return
     if c.get('automatic') and matched:
         previous = json.loads(target(db,c)['runners'] or '[]')
         known = {r['startNumber']:r['horse_id'] for r in previous if 'horse_id' in r}
@@ -439,17 +488,33 @@ def schedule_quotes(db, c, pool, now):
         following = min(slot,due_at)
 
 
+def matching_distance(db, c, number, distance):
+    key = (c['date'],c['track'],number)
+    base,form = db.execute('SELECT distance,start_form FROM races WHERE date=? AND track=? AND number=?',key).fetchone()
+    if str(base)==distance:
+        return True
+    if not c.get('checkpoints') or form!='TASOITUSAJO':
+        return False
+    # Hippos can name a different starting band as the base. Only discover
+    # runners here. Every individual distance must still agree before linking.
+    bands = {str(d) for d, in db.execute("""SELECT json_extract(data,'$.distance') FROM entries
+        WHERE date=? AND track=? AND race_number=?""",key)}
+    return (distance in bands and str(base) in bands and
+            all(re.fullmatch('[0-9]{1,6}',d) and int(d)>=int(distance)
+                and (int(d)-int(distance))%20==0 for d in bands))
+
+
 def link_races(db, c, records, now):
     for number in c['numbers']:
         race = next((r for r in records if r['number'] == number), None)
         if race is None:
             db.execute("UPDATE toto_targets SET match_status='unmatched',note='race' WHERE date=? AND track=? AND number=?", (c['date'],c['track'],number))
             continue
-        local = db.execute('SELECT distance FROM races WHERE date=? AND track=? AND number=?', (c['date'],c['track'],number)).fetchone()
-        if str(local[0]) != race['distance']:
+        if not matching_distance(db,c,number,race['distance']):
             db.execute("UPDATE toto_targets SET match_status='unmatched',note='distance' WHERE date=? AND track=? AND number=?", (c['date'],c['track'],number))
             continue
-        db.execute('UPDATE toto_targets SET card_id=?,race_id=?,scheduled_start=?,race_status=? WHERE date=? AND track=? AND number=?',
+        db.execute("""UPDATE toto_targets SET card_id=?,race_id=?,scheduled_start=?,race_status=?,
+                   match_status='pending',note=NULL WHERE date=? AND track=? AND number=?""",
                    (c['card_id'],race['raceId'],race['startTime'],race['raceStatus'],c['date'],c['track'],number))
         rc = {**c,'number':number,'race_id':race['raceId']}
         if c.get('automatic'):
