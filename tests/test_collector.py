@@ -237,6 +237,63 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.run_worker(), "paused")
         self.assertTrue(store.has_blocking_failure(self.db))
 
+    def previous_meeting(self, early="2005-10-22"):
+        # A backfill worker finishes ten healthy fields before reaching the
+        # first runner list of the next historical meeting.
+        self.payloads[api.races_path(DAY, "H")] = [
+            {"race": dict(RACES[0]["race"], startNumber=str(n))} for n in range(1,11)]
+        for n in range(1,11):
+            self.payloads[api.runners_path(DAY, "H", n)] = [dict(RUNNERS[0], startNumber=str(n))]
+        self.assertEqual(self.run_worker(queue="history",max_requests=12), "limit")
+        with self.db:
+            store.enqueue(self.db,api.calendar_path(early),"calendar",{"date":early})
+        self.payloads[api.calendar_path(early)] = [
+            {"raceDate":early,"events":[dict(CALENDAR[0]["events"][0],date=early)]}]
+        self.payloads[api.races_path(early, "H")] = [
+            {"race":dict(RACES[0]["race"],date=early,startNumber=n)} for n in ("1","2")]
+        first,second = [api.runners_path(early,"H",n) for n in ("1","2")]
+        self.payloads[first] = [dict(RUNNERS[0],date=early)]*2
+        self.payloads[second] = [dict(RUNNERS[0],date=early,startNumber="2")]
+        return first,second
+
+    def test_first_historical_duplicate_after_healthy_meeting_is_isolated(self):
+        first,second = self.previous_meeting()
+        self.assertEqual(self.run_worker(queue="history"), "idle")
+        self.assertFalse(store.has_blocking_failure(self.db))
+        self.assertEqual(store.status(self.db)["failed_jobs"][0]["path"],first)
+        self.assertEqual(self.calls[-1][0],second)
+        self.assertEqual(tuple(self.db.execute("SELECT outcome,snapshot_id FROM requests WHERE path=?",
+                                               (first,)).fetchone()),("schema_error",None))
+
+    def test_first_historical_duplicate_still_stops_on_cluster(self):
+        first,second = self.previous_meeting()
+        self.payloads[second] *= 2
+        self.assertEqual(self.run_worker(queue="history"), "paused")
+        self.assertEqual(self.calls[-1][0],second)
+        self.assertTrue(store.has_blocking_failure(self.db))
+
+    def test_old_peer_evidence_cannot_authorize_history_isolation(self):
+        first,_ = self.previous_meeting()
+        self.clock.now += 86400
+        self.assertEqual(self.run_worker(queue="history"), "paused")
+        self.assertEqual(self.calls[-1][0],first)
+        self.assertTrue(store.has_blocking_failure(self.db))
+
+    def test_recent_meeting_still_requires_a_same_meeting_peer(self):
+        first,_ = self.previous_meeting(early="2025-10-21")
+        self.assertEqual(self.run_worker(queue="history"), "paused")
+        self.assertEqual(self.calls[-1][0],first)
+        self.assertTrue(store.has_blocking_failure(self.db))
+
+    def test_ten_successes_for_one_path_are_not_ten_healthy_fields(self):
+        first,_ = self.previous_meeting()
+        with self.db:
+            self.db.executemany("""INSERT INTO requests(path,started_at,finished_at,status,outcome)
+                VALUES(?,?,?,200,'ok')""",[(api.runners_path(DAY,"H","1"),self.clock(),self.clock())]*10)
+        self.assertEqual(self.run_worker(queue="history"), "paused")
+        self.assertEqual(self.calls[-1][0],first)
+        self.assertTrue(store.has_blocking_failure(self.db))
+
     def test_manual_retry_of_previous_duplicate_keeps_operator_pause(self):
         bad, other = self.three_fields()
         self.payloads[bad] *= 2

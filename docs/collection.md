@@ -100,9 +100,14 @@ The job stays `failed` with `HTTP 500 (isolated race, manual retry required)`.
 
 A duplicate participant number also leaves the whole field unsaved unless the
 two rows are identical normalized scratches. The collector checks every row
-before isolating the race. It requires a successful runner list at the same
-meeting among the last ten requests for other runner lists, with no failures
-in that window. Otherwise it pauses, as it does for any other schema error.
+before isolating the race. Any failure among the last ten requests for
+other runner lists blocks isolation. Normally a successful runner list at
+the same meeting is required in that window. The history queue can also
+isolate a first attempt older than the three-day refresh window when the
+last ten other runner requests were for ten distinct fields and all
+succeeded within the preceding hour. This covers a duplicate in the first
+field fetched at an old meeting. A second affected field in that window
+still pauses collection, as does any other schema error.
 The rejected request remains a `schema_error` in the ledger. An isolated job
 shows `Duplicate participant number (isolated race, manual retry required)`.
 Older failures without that marker still block collection until reviewed.

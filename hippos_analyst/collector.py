@@ -4,7 +4,7 @@ import json
 import os
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -84,13 +84,24 @@ def isolate_runner_failures(db, emit):
         emit(f"Isolated {path} after {failures} HTTP 500 responses. Review before using retry.")
 
 
-def healthy_runner_peers(db, path):
-    """Require a saved field at this meeting and no recent failures on other races."""
+def healthy_runner_peers(db, job, queue, now):
+    """Keep live fields strict. A first historical field may have no meeting peers yet."""
+    path = job["path"]
     meeting = path.rsplit("/", 1)[0] + "/"
-    peers = db.execute("""SELECT path,outcome FROM requests
+    peers = db.execute("""SELECT path,outcome,finished_at FROM requests
         WHERE path GLOB '/race/*/start/*' AND path!=? ORDER BY id DESC LIMIT 10""", (path,)).fetchall()
-    return (any(peer["path"].startswith(meeting) for peer in peers)
-            and all(peer["outcome"] == "ok" for peer in peers))
+    if any(peer["outcome"] != "ok" for peer in peers):
+        return False
+    if any(peer["path"].startswith(meeting) for peer in peers):
+        return True
+    # Only first attempts outside the rolling three-day refresh window.
+    # Ten distinct, recent successes rule out a cold start or repeated probes.
+    if queue != "history" or job["attempts"] != 0:
+        return False
+    oldest_refresh = datetime.fromtimestamp(now, timezone.utc).date() - timedelta(days=3)
+    return (json.loads(job["context"])["date"] < oldest_refresh.isoformat()
+            and len({peer["path"] for peer in peers}) == 10
+            and all(peer["finished_at"] and now - 3600 <= peer["finished_at"] <= now for peer in peers))
 
 
 def run(db, *, max_requests=25, delay=15, daily_budget=500,
@@ -240,7 +251,7 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
             # Error text is ours; response bodies (including error pages) stay out of logs.
             with db:
                 db.execute("UPDATE requests SET outcome='schema_error',finished_at=? WHERE id=?", (clock(), request_id))
-                isolated = isinstance(exc, api.DuplicateParticipant) and healthy_runner_peers(db, job["path"])
+                isolated = isinstance(exc, api.DuplicateParticipant) and healthy_runner_peers(db, job, queue, now)
                 error = store.ISOLATED_DUPLICATE_ERROR if isolated else str(exc)
                 db.execute("UPDATE jobs SET status='failed',last_error=? WHERE path=?", (error, job["path"]))
                 if not isolated:
