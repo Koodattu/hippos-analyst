@@ -188,6 +188,24 @@ def get(db, kind, entity_id):
         'provider': metadata.get('provider','commons')}
 
 
+def avatars(db, subjects):
+    """Small portraits for lists: a photo where one is assigned, otherwise the horse's coat colour."""
+    result = {}
+    for kind, ids in subjects.items():
+        wanted = json.dumps(sorted({str(value) for value in ids if value}))
+        faces = {}
+        if kind == 'horse':
+            faces = {row[0]: {'coat': row[1]} for row in db.execute(
+                """SELECT horse_id,json_extract(data,'$.color') AS coat FROM horse_profiles
+                WHERE horse_id IN (SELECT value FROM json_each(?)) AND length(coat)>1""", (wanted,))}
+        for identifier, digest in db.execute("""SELECT entity_id,asset_hash FROM profile_photos
+                WHERE kind=? AND entity_id IN (SELECT value FROM json_each(?))""", (kind, wanted)):
+            faces.setdefault(identifier, {})['photo'] = f'/media/{digest}.jpg'
+        if faces:
+            result[kind] = faces
+    return result
+
+
 def hippos_metadata(response, context):
     """A photo advertised by the exact horse profile; no inferred ownership/licence."""
     if (response.headers or {}).get('content-type','').split(';')[0].strip() != 'image/jpeg':

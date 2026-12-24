@@ -20,21 +20,21 @@ const around = (x,y,r) => ({left:x-r, right:x+r, top:y-r, bottom:y+r});
 
 // Try spots beside the pin first, then fan out. Reserve the space occupied by
 // text, dots and connectors so later labels leave a clear path back to each pin.
-function placeLabel(point, width, occupied, dots) {
+function placeLabel(point, width, occupied, dots, half) {
   let best, bestCost = Infinity;
-  for (let radius=7; radius<=290 && radius<bestCost; radius+=7) {
+  for (let radius=point.r+3; radius<=290 && radius<bestCost; radius+=7) {
     for (let step=0; step<16; step++) {
       const angle = step*Math.PI/8;
       const dx = Math.cos(angle), dy = Math.sin(angle);
       const endX = point.x + radius*dx, endY = point.y + radius*dy;
       const labelX = endX + (Math.abs(dx)<0.05 ? -width/2 : dx>0 ? 2 : -width-2);
-      const labelY = endY + (Math.abs(dy)<0.05 ? 0 : Math.sign(dy)*8.5);
-      const box = {left:labelX-2,right:labelX+width+2,top:labelY-9,bottom:labelY+9};
+      const labelY = endY + (Math.abs(dy)<0.05 ? 0 : Math.sign(dy)*(half-.5));
+      const box = {left:labelX-2,right:labelX+width+2,top:labelY-half,bottom:labelY+half};
       if (box.left<2 || box.right>510 || box.top<12 || box.bottom>838) continue;
       if (occupied.some(other=>overlaps(box,other)) || dots.some(dot=>overlaps(box,dot))) continue;
       const path = [];
       let conflicts = 0;
-      for (let distance=6; distance<radius; distance+=2) {
+      for (let distance=point.r+2; distance<radius; distance+=2) {
         const sample = around(point.x+dx*distance,point.y+dy*distance,1.25);
         if (occupied.some(other=>overlaps(sample,other)) || dots.some(dot=>overlaps(sample,dot))) conflicts++;
         path.push(sample);
@@ -42,19 +42,19 @@ function placeLabel(point, width, occupied, dots) {
       const cost = radius + conflicts*250;
       if (cost < bestCost) {
         bestCost = cost;
-        best = {labelX,labelY,endX,endY,leader:radius>7,box,path,cost};
+        best = {labelX,labelY,endX,endY,leader:radius>point.r+3,box,path,cost};
       }
     }
   }
   return best;
 }
 
-export function trackMarkers(tracks, measure = label => label.length*7.5) {
+export function trackMarkers(tracks, measure = label => label.length*7.5, radius = () => 4, half = 9) {
   const points = tracks.flatMap(track => {
     const position = projectTrack(track.coordinates);
-    return position ? [{...position, id:track.id, name:track.name, label:track.city || track.name}] : [];
+    return position ? [{...position, r:radius(track), id:track.id, name:track.name, label:track.city || track.name}] : [];
   });
-  const dots = points.map(p=>around(p.x,p.y,4.5));
+  const dots = points.map(p=>around(p.x,p.y,p.r+.5));
   // Try crowded locations first. Give the hardest placements first choice on
   // the next pass, keeping the arrangement with the fewest conflicts.
   const order = points.map(point=>({point,width:measure(point.label),
@@ -66,7 +66,7 @@ export function trackMarkers(tracks, measure = label => label.length*7.5) {
     let total = 0;
     order.sort((a,b)=>b.priority-a.priority || a.point.id.localeCompare(b.point.id));
     for (const item of order) {
-      const label = placeLabel(item.point,item.width,occupied,dots);
+      const label = placeLabel(item.point,item.width,occupied,dots,half);
       item.priority = label?.cost ?? 1000000;
       total += item.priority ** 2;
       if (!label) continue;
@@ -82,26 +82,53 @@ export function trackMarkers(tracks, measure = label => label.length*7.5) {
   return points.map(point=>({...point,...bestLayout.get(point.id)}));
 }
 
-export function trackMap(tracks, returnTo) {
+function labelWidth(size = 13) {
   const context = typeof document !== 'undefined' && document.createElement('canvas').getContext('2d');
-  if (context) context.font = '550 13px ' + getComputedStyle(document.documentElement).fontFamily;
-  const markers = trackMarkers(tracks,context ? label=>context.measureText(label).width : undefined);
-  const outline = FINLAND_RINGS.map(ring => ring.map(([longitude,latitude],index) => {
-    const {x,y} = projectTrack({latitude,longitude});
-    return `${index ? 'L' : 'M'}${x.toFixed(2)},${y.toFixed(2)}`;
-  }).join(' ')+' Z').join(' ');
+  if (!context) return undefined;
+  context.font = `550 ${size}px ` + getComputedStyle(document.documentElement).fontFamily;
+  return label => context.measureText(label).width;
+}
+
+const outlinePath = () => FINLAND_RINGS.map(ring => ring.map(([longitude,latitude],index) => {
+  const {x,y} = projectTrack({latitude,longitude});
+  return `${index ? 'L' : 'M'}${x.toFixed(2)},${y.toFixed(2)}`;
+}).join(' ')+' Z').join(' ');
+
+const markerLabel = point => `${point.leader ? `<line class="track-map-leader" x1="${point.x}" y1="${point.y}" x2="${point.endX}" y2="${point.endY}"/>` : ''}
+  ${point.labelX != null ? `<text x="${point.labelX}" y="${point.labelY}" dominant-baseline="central">${e(point.label)}</text>` : ''}`;
+
+// Areas follow the value. Only the largest get a name; the list beside the map has them all.
+export function bubbleMap(tracks, {value, tip, href, label, named = 10, overlay = ''}) {
+  const shown = tracks.filter(track => projectTrack(track.coordinates));
+  const max = Math.max(1, ...shown.map(value));
+  const radius = track => 4 + 18*Math.sqrt(value(track)/max);
+  const names = new Set([...shown].sort((a,b)=>value(b)-value(a)).slice(0,named).map(track=>track.id));
+  const byId = new Map(shown.map(track=>[track.id,track]));
+  const markers = trackMarkers(shown.filter(track=>names.has(track.id)),labelWidth(16),radius,11);
+  const points = shown.map(track => markers.find(point=>point.id===track.id)
+    || {...projectTrack(track.coordinates), r:radius(track), id:track.id, label:track.city || track.name});
+  return `<svg class="finland-map bubble-map" viewBox="60 8 440 834" role="group" aria-label="${e(label)}">
+    <path class="finland-outline" d="${outlinePath()}" aria-hidden="true"/>
+    ${points.sort((a,b)=>b.r-a.r).map(point => `<a href="${e(href(byId.get(point.id)))}" aria-label="${e(tip(byId.get(point.id)))}" data-tip="${e(tip(byId.get(point.id)))}">
+      <circle class="track-map-hit" cx="${point.x}" cy="${point.y}" r="${Math.max(12,point.r)}"/>
+      <circle class="track-bubble" cx="${point.x}" cy="${point.y}" r="${point.r.toFixed(1)}"/></a>`).join('')}
+    ${overlay}
+    <g class="bubble-names" aria-hidden="true">${points.map(markerLabel).join('')}</g></svg>`;
+}
+
+export function trackMap(tracks, returnTo) {
+  const markers = trackMarkers(tracks,labelWidth());
   return `<aside class="track-map-panel" aria-labelledby="track-map-heading">
     <div class="track-map-heading"><h1 id="track-map-heading">${e(t.tracks)}</h1><span>${e(t.trackCount(tracks.length))}</span></div>
     <details class="map-disclosure" ${typeof window === 'undefined' || window.innerWidth > 760 ? 'open' : ''}>
     <summary>${e(t.mapToggle)}</summary>
     <svg class="finland-map"  viewBox="0 8 512 834" role="group" aria-labelledby="track-map-heading">
-      <path class="finland-outline" d="${outline}" aria-hidden="true"/>
+      <path class="finland-outline" d="${outlinePath()}" aria-hidden="true"/>
       ${markers.map(point => `<a class="track-map-marker" href="${e(route('track',{id:point.id,returnTo}))}" aria-label="${e(t.mapTrackLabel(point.label,point.name))}">
           <title>${e(point.label)} · ${e(point.name)}</title>
-          ${point.leader ? `<line class="track-map-leader" x1="${point.x}" y1="${point.y}" x2="${point.endX}" y2="${point.endY}"/>` : ''}
           <circle class="track-map-hit" cx="${point.x}" cy="${point.y}" r="9"/>
           <circle class="track-map-dot" cx="${point.x}" cy="${point.y}" r="4"/>
-          ${point.labelX != null ? `<text x="${point.labelX}" y="${point.labelY}" dominant-baseline="central">${e(point.label)}</text>` : ''}
+          ${markerLabel(point)}
         </a>`).join('')}
     </svg></details>
   </aside>`;

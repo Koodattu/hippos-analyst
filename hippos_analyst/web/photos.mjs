@@ -23,9 +23,42 @@ export function photoFigure(photo, name, compact = false) {
     </figcaption></figure>`;
 }
 
+// Portraits arrive beside each list. Keep them, so rows repeated elsewhere have theirs too.
+const faces = new Map();
+export function rememberFaces(avatars = {}) {
+  for (const [kind, people] of Object.entries(avatars))
+    for (const [id, face] of Object.entries(people)) faces.set(`${kind}:${id}`, face);
+}
+
+// Without a photo a horse keeps its own registered coat colour.
+export function coatTone(colour = '') {
+  if (/kimo/.test(colour)) return 'grey';
+  if (/voikko|hallakko|hiirakko/.test(colour)) return 'dun';
+  if (/ruunikko|ruunikon/.test(colour)) return /^(tumman|mustan)/.test(colour) ? 'dark-bay' : 'bay';
+  if (/rauti/.test(colour)) return /^(tumman|sysi)/.test(colour) ? 'liver' : /^vaalean/.test(colour) ? 'light-chestnut' : 'chestnut';
+  return /mustan?|kulomusta/.test(colour) ? 'black' : '';
+}
+
+export function initials(name) {
+  const words = String(name ?? '').replace(/[^\p{L}\p{N}\s'-]/gu, '').split(/[\s-]+/).filter(Boolean);
+  return [words[0], words.length > 1 ? words.at(-1) : ''].map(word => [...(word || '')][0] || '').join('').toUpperCase();
+}
+
+export function avatar(kind, id, name, cls = '') {
+  const face = faces.get(`${kind}:${id}`) || {};
+  const photo = /^\/media\/[a-f0-9]{64}\.jpg$/.test(face.photo) ? face.photo : '';
+  const tone = kind === 'horse' ? coatTone(face.coat) : '';
+  return `<span class="avatar ${kind === 'horse' ? 'horse' : 'person'} ${tone ? `coat-${tone}` : ''} ${cls}" aria-hidden="true">${e(initials(name))}${photo
+    ? `<img src="${e(photo)}" alt="" width="40" height="40" loading="lazy" decoding="async">` : ''}</span>`;
+}
+
 export function handlePhotoError(event) {
   const img = event.target;
-  if (img.tagName !== 'IMG' || !img.closest('.profile-photo')) return;
+  if (img.tagName !== 'IMG') return;
+  if (!img.closest('.profile-photo')) {
+    if (img.closest('.avatar')) img.remove();
+    return;
+  }
   img.hidden = true;
   const fallback = img.parentElement.querySelector('.photo-error');
   if (fallback) fallback.hidden = false;

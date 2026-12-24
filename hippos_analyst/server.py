@@ -15,7 +15,7 @@ from urllib.parse import parse_qs
 
 from . import analytics, api, toto, browse, tracks, photos, prediction_store, prediction_results, race_results
 from .person_names import PersonNames, ScopedNames
-from . import coverage, directory_index, packing
+from . import coverage, directory_index, insights, packing
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
@@ -23,6 +23,11 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javasc
           "/reports.mjs": ("reports.mjs", "text/javascript"),
           "/saved.mjs": ("saved.mjs", "text/javascript"),
           "/photos.mjs": ("photos.mjs", "text/javascript"),
+          "/ui.mjs": ("ui.mjs", "text/javascript"),
+          "/theme.js": ("theme.js", "text/javascript"),
+          "/home.mjs": ("home.mjs", "text/javascript"),
+          "/insights.mjs": ("insights.mjs", "text/javascript"),
+          "/search.mjs": ("search.mjs", "text/javascript"),
           "/track-map.mjs": ("track-map.mjs", "text/javascript"),
           "/locales/fi.mjs": ("locales/fi.mjs", "text/javascript")}
 for _photo in ('vermo', 'teivo', 'track-f', 'track-j', 'track-jo', 'track-k', 'track-kt',
@@ -388,8 +393,58 @@ def required(params, key):
     return value
 
 
+def pictured(path, result):
+    """Horses and people a list names, by role, so their portraits can travel with it."""
+    if path == '/api/race':
+        entries = result['entries']
+        return {role: [e.get(role + 'Id') for e in entries] for role in photos.KINDS}
+    if path == '/api/activity':
+        rows = result['rows']
+        if result['period'] == 'horses':
+            return {'horse': [r['id'] for r in rows]}
+        return {'horse': [r['horse_id'] for r in rows],
+                **{role: [r['data'].get(role + 'Id') for r in rows] for role in ('driver', 'trainer')}}
+    if path == '/api/analytics':
+        return {result['role']: [r['id'] for r in result['rows']]}
+    if path == '/api/directory/horses':
+        return {'horse': [r['id'] for r in result['rows']]}
+    if path == '/api/directory/people':
+        return {role: [r['id'] for r in result['rows'] if r['role'] == role] for role in ('driver', 'trainer')}
+    if path == '/api/party':
+        return {'horse': [h['id'] for h in result['horses']]}
+    if path == '/api/horse':
+        return {'horse': [result['horse']['id'], *(h['id'] for h in result['offspring']['horses'])]}
+    if path == '/api/home':
+        winners = [w for meeting in result['results'] for w in meeting['winners']]
+        subjects = {role: [r['id'] for r in rows] for role, rows in result['leaders'].items()}
+        for role in ('horse', 'driver'):
+            subjects[role] += [w[role + 'Id'] for w in winners]
+        return subjects
+    if path == '/api/followed':
+        return {role: [p['id'] for p in result if p['role'] == role] for role in photos.KINDS}
+    return None
+
+
 def endpoint(archive, path, params):
+    result = read(archive, path, params)
+    subjects = pictured(path, result)
+    if not subjects:
+        return result
+    faces = photos.avatars(archive.db, subjects)
+    if path == '/api/followed':
+        for profile in result:
+            profile['avatar'] = faces.get(profile['role'], {}).get(profile['id'])
+    else:
+        result['avatars'] = faces
+    return result
+
+
+def read(archive, path, params):
     flat = {key: value[0] for key, value in params.items()}
+    if path in ('/api/home', '/api/insights', '/api/journey'):
+        required(params, 'today')
+        view = {'/api/home': insights.front_page, '/api/insights': insights.overview, '/api/journey': insights.journey}
+        return view[path](archive, flat)
     if path == '/api/analytics':
         required(params, 'today')
         return analytics.leaderboard(archive, flat)
@@ -508,6 +563,9 @@ def application(db_path, trusted_hosts=()):
             headers.append(('Allow', 'GET, HEAD'))
         else:
             status, body, mime = dispatch(path, environ.get('QUERY_STRING', ''))
+            if status == 200 and path.startswith('/media/'):
+                # The address is the content hash, so the bytes can never change.
+                cache = 'private, max-age=31536000, immutable'
             if status == 200 and path in ASSETS:
                 tag = '"' + hashlib.sha256(body).hexdigest() + '"'
                 headers.append(('ETag', tag))

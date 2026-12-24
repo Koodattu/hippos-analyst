@@ -112,6 +112,16 @@ record their model version, input cutoff and creation time before race start.
 - A bounded command runs only while the computer is awake. A daily chat automation
   now continues [historical backfill](backfill.md); no Windows service is installed.
 
+## Front page and statistics endpoints
+
+`/api/home?today=...` returns the next meetings, the latest winners and this
+year's leaders. `/api/insights?today=...&year=...` returns the archive-wide
+distributions behind **Tilastot**. `/api/journey?today=...&role=...&id=...` lists
+where one horse, driver or trainer has raced. They live in `insights.py`, read
+both storage formats and write nothing. The distributions are kept in process
+memory for 15 minutes and rebuilt only when a newer successful request exists.
+List responses carry an `avatars` map with a local photo path or coat colour.
+
 ## Local explorer additions
 
 `/api/race` adds up to five visible earlier starts per runner; the strict date

@@ -19,7 +19,7 @@ export function route(name, params = {}) {
 
 export function parseRoute(hash) {
   const [name, query = ''] = hash.replace(/^#\/?/, '').split('?');
-  return { name: name || 'calendar', params: Object.fromEntries(new URLSearchParams(query)) };
+  return { name: name || 'home', params: Object.fromEntries(new URLSearchParams(query)) };
 }
 
 // Filtering, paging and race selection update the current view in place.
@@ -52,7 +52,7 @@ export function withRaceOrder(hash, order) {
 export function horseReturnRoute(returnTo) {
   if (typeof returnTo === 'string' && returnTo.startsWith('#/')) {
     const target = parseRoute(returnTo);
-    if (['horses', 'horse', 'calendar', 'race', 'saved', 'people', 'person', 'party', 'tracks', 'track', 'predictions', 'analytics'].includes(target.name)) return target;
+    if (['home', 'horses', 'horse', 'calendar', 'race', 'saved', 'people', 'person', 'party', 'tracks', 'track', 'predictions', 'analytics'].includes(target.name)) return target;
   }
   return { name: 'horses', params: {} };
 }
@@ -60,7 +60,7 @@ export function horseReturnRoute(returnTo) {
 export function personReturnRoute(returnTo, role) {
   if (typeof returnTo === 'string' && returnTo.startsWith('#/')) {
     const target = parseRoute(returnTo);
-    if (['people', 'person', 'party', 'horse', 'race', 'calendar', 'saved', 'analytics'].includes(target.name)) return target;
+    if (['home', 'people', 'person', 'party', 'horse', 'race', 'calendar', 'saved', 'analytics'].includes(target.name)) return target;
   }
   return { name: 'people', params: { role } };
 }

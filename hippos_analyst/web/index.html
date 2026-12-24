@@ -2,22 +2,27 @@
 <html lang="fi">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#12394a">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
   <title>Hippos Analyst</title>
   <link rel="icon" href="data:,">
+  <script src="/theme.js"></script>
   <link rel="preload" href="/api/overview" as="fetch" crossorigin="anonymous">
   <link rel="stylesheet" href="/styles.css">
   <link rel="modulepreload" href="/model.mjs">
   <link rel="modulepreload" href="/locales/fi.mjs">
+  <link rel="modulepreload" href="/ui.mjs">
   <link rel="modulepreload" href="/saved.mjs">
   <link rel="modulepreload" href="/track-map.mjs">
   <link rel="modulepreload" href="/photos.mjs">
+  <link rel="modulepreload" href="/home.mjs">
+  <link rel="modulepreload" href="/insights.mjs">
+  <link rel="modulepreload" href="/search.mjs">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <a class="skip" href="#main">Siirry sisältöön</a>
   <div id="app"></div>
-  <noscript>Tämä paikallinen näkymä tarvitsee JavaScriptin.</noscript>
+  <noscript>Tämä sivusto tarvitsee JavaScriptin.</noscript>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # Local UI
 
-The current interface is documented in the [table workspace verification](#table-workspace--25-october-2026) below. Earlier verification entries describe their respective releases.
+The current interface is described in [Front page, themes and statistics](#front-page-themes-and-statistics--24-december-2026). Earlier verification entries describe their respective releases.
 
 Owner/breeder name groups and linked pedigrees are implemented. The earlier
 [relationship verification](horse-relationships.md) records 62 Python and 20
@@ -557,6 +557,7 @@ or at 390px width. This spacing follow-up changes CSS only.
 Verified track selection, date submission and heading-range updates in the browser
 at 1280×720, plus the expanded layout at 390×844 without horizontal overflow.
 All 39 frontend tests, module syntax and diff whitespace checks passed.
+
 ## Tilastot
 
 Open **Tilastot** to compare horses, trainers and drivers. The three summary
@@ -578,3 +579,31 @@ Period choices cover the full archive, the current calendar year and the last
 30 calendar days including today. Win percentage is wins divided by starts.
 Ranking by this percentage requires ten starts during the selected period.
 Equal metric values share a rank.
+
+## Front page, themes and statistics — 24 December 2026
+
+The site opens on **Etusivu** (`#/home`): the next racing day with its races, the
+following meetings, starts of followed horses and people, the latest winners and
+this year's leaders. **Seuraavaksi** marks the first race of today that has no
+result and has not passed its start time. The calendar is one click away.
+
+Wide screens show every section in the header. Below 1100px a bottom bar holds
+the four main sections and **Lisää** the rest. From 1200px the calendar uses two
+independently scrolling panes; at 760px and below, table rows become cards.
+
+The site follows the system's light or dark theme until the button in the header
+is used, after which the choice is stored in the browser. `theme.js` runs before
+the stylesheet, so pages do not flash. All colours are tokens at the top of
+`styles.css`. The content policy forbids inline styles: chart sizes are written
+as `data-size` and applied by `applySizes()`.
+
+**Haku** (Ctrl+K) finds horses, people and tracks. Round portraits use the
+assigned local photo; a horse without one gets initials on its registered coat
+colour. A driver's photo is not reused for the same person as a trainer.
+
+**Tilastot** opens on an overview of races per year, places, race and horse types,
+seasons, distances and winning times. The rankings are on their own tabs. Years
+before 2012 are dimmed, because the archive lists only a fraction of their
+meetings, and are never used as a comparison. A running year is compared with the
+same dates of the previous one. Horse, driver and trainer profiles have **Radat ja
+vuodet**, with a map, totals per track and year, and playback of a horse's starts.
