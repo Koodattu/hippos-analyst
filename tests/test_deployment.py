@@ -1,3 +1,4 @@
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -33,6 +34,36 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(request('/app.mjs', HTTP_IF_NONE_MATCH=headers['ETag'])[0], 304)
             status, head, empty = request('/app.mjs', method='HEAD')
             self.assertEqual((status, int(head['Content-Length']), empty), (200, len(body), b''))
+
+            # The page names its files by content. Only the current name may be kept for good.
+            page = request('/')
+            self.assertEqual(page[1]['Cache-Control'], 'private, no-cache')
+            named = re.search(rb'src="(/assets/[0-9a-f]{16}/app\.mjs)"', page[2])[1].decode()
+            self.assertNotRegex(page[2], rb'(href|src)="/[\w-]+\.(js|mjs|css)"')
+            status, headers, content = request(named)
+            self.assertEqual((status, content), (200, body))
+            self.assertIn('immutable', headers['Cache-Control'])
+            self.assertEqual(request('/assets/0000000000000000/app.mjs')[1]['Cache-Control'], 'private, no-cache')
+            self.assertEqual(request(named.replace('app.mjs', 'missing.mjs'))[0], 404)
+            for path in re.findall(rb'(?:href|src)="(/assets/[^"]+)"', page[2]):
+                self.assertEqual(request(path.decode())[0], 200)
+
+    def test_only_successful_reads_without_the_clock_are_reused_by_browsers(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / 'archive.sqlite3'
+            store.connect(db).close()
+            app = server.application(db)
+
+            def cache(path, query=''):
+                response = Mock()
+                app(dict(PATH_INFO=path, QUERY_STRING=query, REQUEST_METHOD='GET', HTTP_HOST='localhost'), response)
+                return dict(response.call_args.args[1])['Cache-Control']
+
+            self.assertEqual(cache('/api/overview'), 'no-store')
+            self.assertEqual(cache('/api/calendar', 'from=2026-10-23&to=2026-10-24'), 'private, max-age=15')
+            self.assertIn('max-age=60', cache('/api/directory/horses', 'today=2026-10-23'))
+            self.assertEqual(cache('/api/directory/horses', 'today=never'), 'no-store')
+            self.assertEqual(cache('/api/race', 'date=2026-10-23&track=H&number=1'), 'no-store')
 
     def test_live_backup_restores_archive_predictions_model_and_retains_complete_sets(self):
         with tempfile.TemporaryDirectory() as temp:

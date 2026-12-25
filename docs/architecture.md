@@ -120,7 +120,26 @@ distributions behind **Tilastot**. `/api/journey?today=...&role=...&id=...` list
 where one horse, driver or trainer has raced. They live in `insights.py`, read
 both storage formats and write nothing. The distributions are kept in process
 memory for 15 minutes and rebuilt only when a newer successful request exists.
+See [prepared data and browser caching](#prepared-data-and-browser-caching).
 List responses carry an `avatars` map with a local photo path or coat colour.
+
+## Prepared data and browser caching
+
+The collector commits every few seconds, and the horse and people lists,
+leaderboards, archive totals, prediction results and statistics each need a scan
+of the archive. `warm.py` runs those scans on a background thread every five
+minutes and replaces the finished values and the archive version they describe
+together. Requests read that version until the next one is ready, so prepared
+values can be about five minutes old, and the statistics about 20. Races, the
+calendar, profiles and followed starts are read live. A failed round keeps the previous
+values. For the first minute after a restart, a request may still do the scan itself.
+
+Browsers may reuse the prepared views for one minute, and for five more while
+they fetch a new copy, so a page reopened in that time can show values about six
+minutes older still. Live reads are reused for 15 seconds. `/api/overview`
+carries the server's clock and is never stored. The page is always revalidated and names its scripts and styles by a hash of their content
+(`/assets/<hash>/app.mjs`), so they are downloaded once per release. No build
+step is involved: the name is applied when the page is served.
 
 ## Local explorer additions
 

@@ -243,8 +243,7 @@ def name_key(value):
 def directory_records(archive, kind, today):
     # Each server has its own cache. A successful observation commits with its request ID;
     # the token is read inside the same transaction as the records it identifies.
-    token = (archive.db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0],
-             archive.db.total_changes, today)
+    token = archive.version(), archive.db.total_changes, today
     cached = archive.browse_cache.get(kind) if archive.browse_cache is not None else None
     if cached and cached[0] == token:
         return cached[1]

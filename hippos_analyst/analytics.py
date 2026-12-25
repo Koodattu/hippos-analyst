@@ -16,9 +16,8 @@ def records(archive, today, period, role):
              'month': date.fromordinal(max(1,end.toordinal()-29))}[period].isoformat()
     cache = archive.browse_cache
     if cache is not None:
-        token = (archive.db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0],
-                 archive.db.total_changes, start, today)
-        cached = cache.get(('leaders', role))
+        token = archive.version(), archive.db.total_changes, start, today
+        cached = cache.get(('leaders', role, period))
         if cached and cached[0] == token:
             return cached[1]
     if packing.enabled(archive.db):
@@ -38,7 +37,7 @@ def records(archive, today, period, role):
         FROM report_fields WHERE competitive=1 AND date BETWEEN ? AND ?""", (start,today)).fetchone()
     result = [dict(row) for row in rows], dict(coverage)
     if cache is not None:
-        cache['leaders', role] = token, result
+        cache['leaders', role, period] = token, result
     return result
 
 
@@ -60,16 +59,16 @@ def leaderboard(archive, params):
     if role not in ROLES or metric not in METRICS or period not in ('all','year','month') or offset < 0:
         raise ValueError('Invalid leaderboard filter')
     group, coverage = records(archive,today,period,role)
-    # Keep one ordering per role. records() replaces the group on every
-    # period, date or observation change, including corrections.
+    # Keep one ordering per role and period. records() replaces the group on
+    # every date or observation change, including corrections.
     cache = archive.browse_cache
-    cached = cache.get(('ranking', role)) if cache is not None else None
+    cached = cache.get(('ranking', role, period)) if cache is not None else None
     if cached and cached[0] is group and cached[1] == metric:
         _, _, eligible, leaders = cached
     else:
         eligible, leaders = ranking(group, metric)
         if cache is not None:
-            cache['ranking', role] = group, metric, eligible, leaders
+            cache['ranking', role, period] = group, metric, eligible, leaders
     limit = 30
     offset = min(offset, max(0,(len(eligible)-1)//limit*limit))
     page = eligible[offset:offset+limit]

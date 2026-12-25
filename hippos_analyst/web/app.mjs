@@ -11,7 +11,7 @@ import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, order
 
 const app = document.querySelector('#app');
 app.addEventListener('error', handlePhotoError, true);
-let overview, clockOffset, controller, generation = 0, currentRace, currentJourney, renderedRoute, searchTimer;
+let overview, overviewRead, clockOffset, controller, generation = 0, currentRace, currentJourney, renderedRoute, searchTimer;
 const todayInFinland = () => localDay(new Date(Date.now() + clockOffset));
 const previewCache = new Map();
 const timeFormat = new Intl.DateTimeFormat('fi-FI', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Helsinki' });
@@ -27,6 +27,12 @@ async function api(path, params = {}) {
   const data = await response.json();
   rememberFaces(data.avatars);
   return data;
+}
+
+async function readOverview() {
+  overview = await api('overview');
+  overviewRead = Date.now();
+  clockOffset = Date.parse(overview.now) - overviewRead;
 }
 
 // One list drives the desktop bar, the phone's tab bar and its menu.
@@ -890,16 +896,12 @@ async function render(focus = false) {
   if (inPlace) main.style.setProperty('--preserved-height', `${Math.max(0, position.y + window.innerHeight - main.offsetTop)}px`);
   document.querySelector('#main').setAttribute('aria-busy', 'true');
   try {
-    // Keep Helsinki time anchored to the server. Refresh lists and coverage
-    // when used, without blocking every search or page change on archive totals.
-    const switchingRace = inPlace && name==='calendar' && params.day && params.course && params.number
-      && ['range','from','to','track','offset'].every(key=>params[key]===renderedRoute.params[key]);
-    if (!overview || (!switchingRace && ['calendar','coverage','predictions','horse','person'].includes(name))) {
-      const freshOverview = await api('overview');
+    // Keep Helsinki time anchored to the server. Only the archive page shows the
+    // totals, so other pages refresh them alongside their own request.
+    if (!overview || name === 'coverage') {
+      await readOverview();
       if (turn !== generation) return;
-      overview = freshOverview;
-      clockOffset = Date.parse(overview.now) - Date.now();
-    }
+    } else if (Date.now() - overviewRead > 60000) readOverview().catch(() => {});
     previewCache.clear();
     currentJourney = null;
     const views = { home: homeView, analytics: analyticsView, predictions: predictionResultsView, calendar: calendarView, meeting: meetingView, tracks: tracksView, track: trackView, horses: horsesView, horse: horseView, saved: savedView, coverage: coverageView, people: peopleView, person: personView, party: partyView };

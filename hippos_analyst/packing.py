@@ -73,6 +73,11 @@ def enabled(db):
     return db.execute('PRAGMA user_version').fetchone()[0] == 2
 
 
+def version(db):
+    """The latest successful observation. Commits with the data it describes."""
+    return db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0]
+
+
 def flush(db, table, rows):
     """Replace raw bodies by offsets pointing into one immutable block, atomically."""
     bodies = [r[1] for r in rows]

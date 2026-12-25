@@ -4,12 +4,12 @@ import json
 import time
 from datetime import date
 
-from . import store
+from . import packing, store
 
 
-def inventory(db, cache=None):
+def inventory(db, cache=None, version=None):
     # Enqueuing work doesn't change observations. Always read the queue separately.
-    token = db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0]
+    token = packing.version(db) if version is None else version
     cached = cache.get('inventory') if cache is not None else None
     if cached and cached[0] == token:
         return cached[1]
@@ -54,7 +54,7 @@ def inventory(db, cache=None):
     return result
 
 
-def summary(db, cache=None, now=None):
+def summary(db, cache=None, now=None, version=None):
     now = time.time() if now is None else now
     pending = dict(db.execute("""SELECT kind,count(*) FROM jobs WHERE status='pending' GROUP BY kind"""))
     refreshes = db.execute("""SELECT count(*) FROM jobs WHERE status='pending'
@@ -75,6 +75,6 @@ def summary(db, cache=None, now=None):
         (now - 7*86400,)).fetchone()[0]
     successes = db.execute("""SELECT count(*) FROM requests WHERE outcome='ok' AND finished_at>=?""",
                            (now - 86400,)).fetchone()[0]
-    return dict(inventory(db, cache), pending=pending, refreshes=refreshes, isolated=isolated[:20],
+    return dict(inventory(db, cache, version), pending=pending, refreshes=refreshes, isolated=isolated[:20],
                 isolated_count=len(isolated), blocking=blocking, paused=bool(paused), cooling=until > now,
                 new_days_week=new_days, successes_day=successes)

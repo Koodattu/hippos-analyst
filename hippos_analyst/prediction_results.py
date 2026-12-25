@@ -188,7 +188,8 @@ def paired_forecasts(archive, db, models, start, end, version):
     return summary
 
 
-def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, recorded=False, version=None):
+def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, recorded=False, version=None,
+             pinned=None):
     if mode not in ('backtest','forecast') or not 0 <= offset <= 10_000_000 or start>end:
         raise ValueError('Invalid prediction evaluation filter')
     filename = archive_db.execute('PRAGMA database_list').fetchone()[2]
@@ -222,8 +223,8 @@ def evaluate(archive_db, start, end, mode='backtest', offset=0, *, cache=None, r
             # Both watermarks are read in the transactions that supply the rows.
             # Forecast freshness checks do not change historical scoring.
             token = (start, end, recorded, version, validation, report['id'],tuple(r['id'] for r in models),
-                     db.execute('SELECT max(id) FROM prediction_rows').fetchone()[0],
-                     archive_db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0])
+                     (db.execute('SELECT max(id) FROM prediction_rows').fetchone()[0],
+                      packing.version(archive_db)) if pinned is None else pinned)
             cached = cache.get(('results', mode))
             if cached and cached[0] == token:
                 return result_page(cached[1], cached[2], offset)

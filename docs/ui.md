@@ -375,8 +375,8 @@ sortable tables. Return links preserve search, role, period, page and sort state
   `section=family` loads relationships on demand. Legacy read routes still work.
 
 All reads retain latest-successful-list membership and use a consistent read
-transaction. Directory aggregates are cached per server, invalidated by the latest
-successful observation and Helsinki day. The cache holds one record set per kind,
+transaction. Directory aggregates are cached per server and prepared in the
+background ([details](architecture.md#prepared-data-and-browser-caching)). The cache holds one record set per kind,
 not one per query; memory still scales with archive identity count. Inline previews
 have an 80-item, 30-second client cache. No production dependency, schema change,
 upstream request or collector configuration change was needed.

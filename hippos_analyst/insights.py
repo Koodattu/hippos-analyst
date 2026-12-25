@@ -53,13 +53,14 @@ def dq_column(db):
 
 def facts(archive):
     """Settled races grouped by day. Rebuilt at most every quarter of an hour:
-    a collector commit changes one field, not the shape of twenty years."""
+    a collector commit changes one field, not the shape of twenty years.
+    With a pinned version, warm.py decides when they are too old."""
     cache = archive.browse_cache
     db = archive.db
     cached = cache.get('insights') if cache is not None else None
-    if cached and time.monotonic() - cached[0] < REFRESH_SECONDS:
+    if cached and (archive.pinned is not None or time.monotonic() - cached[0] < REFRESH_SECONDS):
         return cached[2]
-    latest = db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0]
+    latest = archive.version()
     if cached and cached[1] == latest:
         cache['insights'] = time.monotonic(), latest, cached[2]
         return cached[2]
@@ -80,7 +81,7 @@ def facts(archive):
             paces[day[:4]][breed].append(seconds)
     pace = [{'year': year, **{breed: {'seconds': round(sum(v) / len(v), 2), 'races': len(v)}
                               for breed, v in sorted(paces[year].items())}} for year in sorted(paces)]
-    result = {'days': dict(sorted(days.items())), 'pace': pace}
+    result = {'days': dict(sorted(days.items())), 'pace': pace, 'totals': {}}
     if cache is not None:
         cache['insights'] = time.monotonic(), latest, result
     return result
@@ -92,10 +93,17 @@ def horse_totals(db, start, end):
     return dict(zip(('starts', 'horses', 'money'), row))
 
 
-def period_totals(db, days, start, end):
+def years(cache):
+    """Years with prepared facts."""
+    return sorted({day[:4] for day in cache['insights'][2]['days']}) if 'insights' in cache else []
+
+
+def period_totals(db, data, days, start, end):
     chosen = [races for day, races in days.items() if start <= day <= end]
+    if (start, end) not in data['totals']:
+        data['totals'][start, end] = horse_totals(db, start, end)
     return {'races': sum(map(len, chosen)), 'meetings': sum(len({r[0] for r in races}) for races in chosen),
-            **horse_totals(db, start, end)}
+            **data['totals'][start, end]}
 
 
 def venues(db):
@@ -142,13 +150,13 @@ def overview(archive, params):
         # A running year is compared with the same part of the previous one.
         before = str(int(year) - 1)
         until = f'{before}{today[4:]}' if year == today[:4] else f'{before}-12-31'
-        previous = {'to': until, **period_totals(archive.db, days, f'{before}-01-01', until)}
+        previous = {'to': until, **period_totals(archive.db, data, days, f'{before}-01-01', until)}
     profiles = venues(archive.db)
     return {'year': year, 'first': min(d for d in days if d >= start) if days else None,
             'last': max(d for d in days if d <= end) if days else None,
             'complete_from': COMPLETE_FROM, 'running_year': today[:4],
             'years': [{'year': y, 'races': sum(c.values()), 'types': dict(c)} for y, c in years.items()],
-            'totals': period_totals(archive.db, days, start, end), 'previous': previous,
+            'totals': period_totals(archive.db, data, days, start, end), 'previous': previous,
             'months': months, 'weekdays': weekdays, 'pace': data['pace'],
             'tracks': [{**venue(profiles.get(code), code), 'races': n, 'meetings': meetings[code]}
                        for code, n in places.most_common()],

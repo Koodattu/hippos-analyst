@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from contextlib import closing
 from http import HTTPStatus
 import sqlite3
@@ -15,7 +16,7 @@ from urllib.parse import parse_qs
 
 from . import analytics, api, toto, browse, tracks, photos, prediction_store, prediction_results, race_results
 from .person_names import PersonNames, ScopedNames
-from . import coverage, directory_index, insights, packing
+from . import coverage, directory_index, insights, packing, warm
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
@@ -35,15 +36,25 @@ for _photo in ('vermo', 'teivo', 'track-f', 'track-j', 'track-jo', 'track-k', 't
                'track-s', 'track-tk', 'track-to', 'track-y'):
     ASSETS[f'/images/{_photo}.jpg'] = (f'images/{_photo}.jpg', 'image/jpeg')
 
+# Read from the shared values, which are minutes old anyway. Everything else is live.
+SHARED = {'/api/analytics', '/api/coverage', '/api/directory/horses', '/api/directory/people',
+          '/api/insights', '/api/predictions/results'}
+
+
 class Archive:
-    def __init__(self, db, browse_cache=None):
+    def __init__(self, db, browse_cache=None, pinned=None):
         self.db = db
+        self.pinned = pinned
         race_results.register_sql(db)
         self.browse_cache = browse_cache
         self.heads = {}
         self._person_names = None
         self._scoped_names = None
         self._entry_filter = None
+
+    def version(self):
+        """Identifies the archive state behind shared values. A pinned version keeps them in use."""
+        return packing.version(self.db) if self.pinned is None else self.pinned
 
     def entry_filter(self):
         """Exclude retained races removed from the latest source lists during index scans."""
@@ -62,8 +73,7 @@ class Archive:
                 self._scoped_names.preload(identities)
             return self._scoped_names
         if self._person_names is None:
-            token = (self.db.execute("SELECT max(id) FROM requests WHERE outcome='ok'").fetchone()[0],
-                     self.db.total_changes)
+            token = self.version(), self.db.total_changes
             cached = self.browse_cache.get('person_names') if self.browse_cache is not None else None
             if cached and cached[0] == token:
                 self._person_names = cached[1]
@@ -457,7 +467,7 @@ def read(archive, path, params):
         return prediction_results.evaluate(archive.db, api.iso_date(required(params,'from')),
             api.iso_date(required(params,'to')), flat.get('mode','backtest'),int(flat.get('offset','0')),
             cache=getattr(archive, 'browse_cache', None), recorded=flat.get('scope')=='recorded',
-            version=flat.get('version'))
+            version=flat.get('version'), pinned=getattr(archive, 'pinned', None))
     if path in ('/api/tracks', '/api/track'):
         required(params, 'today')
         if path == '/api/track':
@@ -476,7 +486,7 @@ def read(archive, path, params):
         return archive.overview()
     if path == "/api/coverage":
         if flat.get('view') == 'summary':
-            return coverage.summary(archive.db, archive.browse_cache)
+            return coverage.summary(archive.db, archive.browse_cache, version=archive.version())
         return archive.coverage(int(params.get('offset', ['0'])[0]))
     if path == "/api/calendar":
         return archive.calendar(api.iso_date(required(params, "from")), api.iso_date(required(params, "to")),
@@ -520,21 +530,44 @@ def read(archive, path, params):
     raise LookupError("Not found")
 
 
-def application(db_path, trusted_hosts=()):
+def asset(filename):
+    """An asset's bytes. The page names its scripts and styles by content, so browsers keep them."""
+    body = (WEB / filename).read_bytes()
+    if filename != 'index.html':
+        return body
+    return re.sub(rb'(href|src)="/([\w./-]+\.(?:m?js|css))"', rb'\1="/assets/' + bundle().encode() + rb'/\2"', body)
+
+
+def bundle():
+    """Names the current scripts and styles. Modules import each other relatively, so one name covers all."""
+    digest = hashlib.sha256()
+    for filename, mime in ASSETS.values():
+        if mime in ('text/javascript', 'text/css'):
+            digest.update((WEB / filename).read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def application(db_path, trusted_hosts=(), prepare=False):
     db_path = Path(db_path).resolve()
     hosts = {"localhost", "127.0.0.1", *(h.strip().lower() for h in trusted_hosts if h.strip())}
-    browse_cache = {}
+
+    def open_archive():
+        db = packing.readonly(db_path)
+        db.row_factory = sqlite3.Row
+        return db
+
+    shared = warm.Warm(open_archive, lambda db, values, version, path, params:
+                       endpoint(Archive(db, values, version), path, params))
 
     def dispatch(path, query):
         if path in ASSETS:
             filename, content_type = ASSETS[path]
-            return 200, (WEB / filename).read_bytes(), content_type
+            return 200, asset(filename), content_type
         if path != '/healthz' and not path.startswith(('/media/', '/api/')):
             return 404, b'Not found', 'text/plain'
         media = path.startswith('/media/')
         try:
-            with closing(packing.readonly(db_path)) as db:
-                db.row_factory = sqlite3.Row
+            with closing(open_archive()) as db:
                 if path == '/healthz':
                     if db.execute('SELECT 1 FROM control WHERE id=1').fetchone():
                         return 200, b'ok', 'text/plain'
@@ -542,7 +575,8 @@ def application(db_path, trusted_hosts=()):
                 if media:
                     return 200, photos.image(db, path), 'image/jpeg'
                 db.execute('BEGIN')
-                result = endpoint(Archive(db, browse_cache), path, parse_qs(query))
+                version, values = shared.current
+                result = endpoint(Archive(db, values, version), path, parse_qs(query))
             body = json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode()
             return 200, body, 'application/json'
         except ValueError:
@@ -562,6 +596,11 @@ def application(db_path, trusted_hosts=()):
         headers = [('X-Content-Type-Options', 'nosniff'), ('Content-Security-Policy',
             "default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")]
         cache = 'no-store'
+        if prepare:
+            shared.start()
+        named = re.fullmatch(r'/assets/([0-9a-f]{16})(/.+)', path)
+        if named and named[2] in ASSETS:
+            path = named[2]
         if host not in hosts or (separator and not port.isdecimal()):
             status, body, mime = 403, b'{"error":"forbidden"}', 'application/json'
         elif method not in ('GET', 'HEAD'):
@@ -572,10 +611,19 @@ def application(db_path, trusted_hosts=()):
             if status == 200 and path.startswith('/media/'):
                 # The address is the content hash, so the bytes can never change.
                 cache = 'private, max-age=31536000, immutable'
+            if status == 200 and path in SHARED:
+                cache = 'private, max-age=60, stale-while-revalidate=300'
+            elif status == 200 and path.startswith('/api/') and path != '/api/overview':
+                # Long enough to go back and forth between pages. The overview carries the server's clock.
+                cache = 'private, max-age=15'
             if status == 200 and path in ASSETS:
                 tag = '"' + hashlib.sha256(body).hexdigest() + '"'
                 headers.append(('ETag', tag))
                 cache = 'private, no-cache'
+                if mime.startswith('image/'):
+                    cache = 'private, max-age=86400'
+                elif named and named[1] == bundle():
+                    cache = 'private, max-age=31536000, immutable'
                 if tag in (v.strip() for v in environ.get('HTTP_IF_NONE_MATCH', '').split(',')):
                     status = 304
         headers.append(('Cache-Control', cache))
@@ -597,18 +645,18 @@ def deployment_app():
             raise ValueError('Selected volume is missing the archive or predictions')
     prediction_store.check_pair(path)
     store.connect(path).close()
-    return application(path, os.environ.get('HIPPOS_TRUSTED_HOSTS', '').split(','))
+    return application(path, os.environ.get('HIPPOS_TRUSTED_HOSTS', '').split(','), prepare=True)
 
 
 class LocalServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
 
 
-def make_server(db_path, port=8765):
-    return make_wsgi_server('127.0.0.1', port, application(db_path), server_class=LocalServer)
+def make_server(db_path, port=8765, prepare=False):
+    return make_wsgi_server('127.0.0.1', port, application(db_path, prepare=prepare), server_class=LocalServer)
 
 
 def serve(db_path, port):
-    with make_server(db_path, port) as server:
+    with make_server(db_path, port, prepare=True) as server:
         print(f"Local UI: http://127.0.0.1:{server.server_port} (Ctrl+C to stop)", flush=True)
         server.serve_forever()
