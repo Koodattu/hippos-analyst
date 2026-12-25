@@ -10,7 +10,10 @@ database files on a selected volume before initialization.
 
 Run the web service on one Linux VM with Docker Engine and Compose v2.
 It serves the Finnish UI, JSON API and media from the same origin. Gunicorn uses
-one process for handling requests and two threads. The collector is independent.
+one process for handling requests and 32 threads. A new connection holds a thread
+for up to five seconds while it is silent, and the proxy opens spare connections
+when a page loads many photos, so a few threads can stall every request. The
+collector is independent.
 The optional predictor uses the CatBoost 1.2.10 evaluation library and the same
 versioned model used by the workstation. Train models separately.
 

@@ -35,4 +35,4 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY --chmod=u=rwX,go=rX hippos_analyst ./hippos_analyst
 USER 10001:10001
 EXPOSE 8765
-CMD ["gunicorn", "--preload", "--no-control-socket", "--bind=0.0.0.0:8765", "--workers=1", "--threads=2", "--timeout=90", "hippos_analyst.server:deployment_app()"]
+CMD ["gunicorn", "--preload", "--no-control-socket", "--bind=0.0.0.0:8765", "--workers=1", "--threads=32", "--timeout=90", "hippos_analyst.server:deployment_app()"]
