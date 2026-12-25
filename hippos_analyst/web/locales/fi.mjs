@@ -140,7 +140,7 @@ export const fi = {
   previewHistory: 'Aiemmat lähdöt', previewFacts: 'Hevosen taustat',
   directoryCount: n => `${n} hakutulosta`, noMatches: 'Ei hakutuloksia',
   noMatchesHint: 'Kokeile toista hakua tai tyhjennä suodattimet.',
-  directoryScope: 'Ohjastajat ja valmentajat ovat roolikohtaisia henkilömerkintöjä. Omistajat ja kasvattajat ovat lähteen nimiryhmiä; nimi voi tarkoittaa myös yritystä tai useita omistajia.',
+  directoryScope: 'Sama henkilö voi olla sekä ohjastaja että valmentaja. Merkinnät lasketaan kummassakin roolissa erikseen. Omistajat ja kasvattajat ovat lähteen nimiryhmiä; nimi voi tarkoittaa myös yritystä tai useita omistajia.',
   family: 'Suku ja jälkeläiset', activitySearch: 'Hae lähtöjen hevosia',
   observedRelationship: 'Suhde havaittu', relationshipScope: 'Lähtölistoissa esiintyneet hevoset; ei luettelo nykyisestä valmennustallista.',
   searchAllPeople: 'Henkilön tai tahon nimi…',
@@ -176,6 +176,8 @@ export const fi = {
   noOffspring: 'Jälkeläisviittauksia ei ole tässä aineistossa.', offspringPages: 'Jälkeläisten sivut',
   born: 'Syntynyt', birthApproximate: 'Syntymäaika ei ole tarkka', gender: 'Sukupuoli',
   genders: { T: 'Tamma', O: 'Ori', R: 'Ruuna' }, dead: 'Kuollut',
+  asRole: {driver:'Ohjastajana', trainer:'Valmentajana'}, entryCount: n => `${n} ${n === '1' ? 'merkintä' : 'merkintää'}`,
+  ownStarts: n => `Ohjastanut omaa valmennettavaansa ${n} lähdössä`,
   people: 'Ihmiset', drivers: 'Ohjastajat', trainers: 'Valmentajat',
 
   peopleScope: 'Mukana ovat tunnuksella esiintyvät henkilöt kerätyistä lähtölistoista. Sama nimi voi kuulua eri henkilöille. Ohjastajan ja valmentajan tiedot näytetään erikseen.',

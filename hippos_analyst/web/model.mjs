@@ -26,7 +26,7 @@ export function parseRoute(hash) {
 // Opening another entity is a new page, even when it shares a route name.
 export function sameView(previous, next) {
   if (!previous || previous.name !== next.name) return false;
-  const keys = {horse:['id'], track:['id'], person:['id','role'], party:['id','role'],
+  const keys = {horse:['id'], track:['id'], person:['id'], party:['id','role'],
     race:['date','track'], meeting:['date','track']}[next.name] || [];
   return keys.every(key => previous.params[key] === next.params[key]);
 }

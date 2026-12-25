@@ -143,7 +143,7 @@ class PhotoTests(unittest.TestCase):
 
 
 class PersonPhotoTests(unittest.TestCase):
-    def test_browse_preview_and_legacy_person_use_role_specific_assignment(self):
+    def test_browse_preview_and_legacy_person_share_one_photo_across_roles(self):
         fixture = server_tests.ArchiveTests()
         fixture.setUp()
         try:
@@ -156,6 +156,15 @@ class PersonPhotoTests(unittest.TestCase):
                                  ('/api/preview', {'kind': ['driver'], 'id': ['123'], 'today': [server_tests.DAY]})]:
                 with self.subTest(path=path):
                     self.assertEqual(endpoint(Archive(fixture.db), path, params)['photo'], result)
-            self.assertIsNone(Archive(fixture.db).person('trainer', '123', server_tests.DAY)['photo'])
+            self.assertEqual(Archive(fixture.db).person('trainer', '123', server_tests.DAY)['photo'], result)
+            self.assertEqual(photos.avatars(fixture.db, {'trainer':['123'], 'horse':['123']})['trainer'],
+                             {'123': {'photo': result['url']}})
+            self.assertIsNone(photos.get(fixture.db, 'horse', '123'))
+            own = photos.import_commons(fixture.db, 'trainer', '123', 'Trainer', 'File:Subject.jpg',
+                'The caption identifies the trainer in this race.',
+                fetcher=Mock(side_effect=[json.dumps(payload()).encode(), JPEG.replace(b'\x00\xc8', b'\x00\xc9')]))
+            self.assertNotEqual(own['url'], result['url'])
+            self.assertEqual(photos.get(fixture.db, 'driver', '123'), result)
+            self.assertEqual(photos.avatars(fixture.db, {'trainer':['123']})['trainer'], {'123': {'photo': own['url']}})
         finally:
             fixture.tearDown()

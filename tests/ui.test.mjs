@@ -1,5 +1,5 @@
 import { coverageReport, predictionReport, study, liveComparison } from '../hippos_analyst/web/reports.mjs';
-import { loadSaved, toggleSaved, loadPeople, togglePerson } from '../hippos_analyst/web/saved.mjs';
+import { loadSaved, toggleSaved, loadPeople, togglePerson, followedQuery } from '../hippos_analyst/web/saved.mjs';
 import { personReference, personReturnRoute, returnContext, sameView } from '../hippos_analyst/web/model.mjs';
 import { showRaceDistance, podiumPlace, compareFollowed } from '../hippos_analyst/web/model.mjs';
 import test from 'node:test';
@@ -126,7 +126,8 @@ test('selection, filtering and paging preserve the view; opening another entity 
   assert.equal(same('#/race?date=2026-10-25&track=KU', '#/race?date=2026-10-24&track=P'),false);
   assert.equal(same('#/people?role=driver', '#/people?role=trainer&q=Korpi&offset=30'),true);
   assert.equal(same('#/person?role=trainer&id=123', '#/person?role=trainer&id=123&period=history&offset=30'),true);
-  assert.equal(same('#/person?role=trainer&id=123', '#/person?role=driver&id=123'),false);
+  assert.equal(same('#/person?role=trainer&id=123', '#/person?role=driver&id=123'),true);
+  assert.equal(same('#/person?role=trainer&id=123', '#/person?role=trainer&id=124'),false);
   assert.equal(same('#/horse?id=123', '#/horse?id=456'),false);
   assert.equal(same('#/horse?id=123', '#/horse?id=123&offspring_offset=30'),true);
   assert.equal(same('#/party?role=owner&id=abc', '#/party?role=breeder&id=abc'),false);
@@ -317,19 +318,31 @@ test('saved horse IDs persist, deduplicate, reject corrupt data and preserve sta
   assert.throws(() => toggleSaved(storage, '101'), /limit/);
 });
 
-test('following people preserves legacy horses and distinguishes roles sharing an ID or name', () => {
+test('following a person covers both roles while name groups stay apart', () => {
   const records = new Map([['hippos.saved-horses.v1', '["42"]']]);
   const storage = {getItem: key => records.get(key), setItem: (key, value) => records.set(key, value)};
   const driver = {id:'42', role:'driver', name:'A. Test'};
   const trainer = {...driver, role:'trainer'};
   const owner = {id:'a'.repeat(64), role:'owner', name:'Test Stable'};
   const breeder = {...owner, role:'breeder'};
-  for (const profile of [driver, trainer, owner, breeder]) togglePerson(storage, profile);
-  togglePerson(storage, {...driver, name:'Updated name'});
-  assert.deepEqual(loadPeople(storage).items, [trainer, owner, breeder]);
+  for (const profile of [driver, owner, breeder]) togglePerson(storage, profile);
+  assert.deepEqual(loadPeople(storage).items, [driver, owner, breeder]);
+  togglePerson(storage, {...trainer, name:'Updated name'});
+  assert.deepEqual(loadPeople(storage).items, [owner, breeder]);
   assert.deepEqual(loadSaved(storage).ids, ['42']);
   assert.throws(() => togglePerson(storage, {...driver, role:'unknown'}));
-  assert.deepEqual(loadPeople(storage).items, [trainer, owner, breeder]);
+  assert.deepEqual(loadPeople(storage).items, [owner, breeder]);
+});
+
+test('a list saved before roles were joined still opens and can be cleared', () => {
+  const both = ['driver','trainer'].map(role => ({role,id:'42',name:'A. Test'}));
+  const other = {role:'trainer',id:'43',name:'A. Test'};
+  const records = new Map([['hippos.saved-people.v1', JSON.stringify([...both, other])]]);
+  const storage = {getItem: key => records.get(key), setItem: (key, value) => records.set(key, value)};
+  const saved = loadPeople(storage).items;
+  assert.equal(String(followedQuery('2026-10-23',['7'],saved)),'today=2026-10-23&horse=7&person=42&person=43');
+  assert.equal(String(followedQuery('2026-10-23',[],[{role:'owner',id:'a',name:''}])),'today=2026-10-23&owner=a');
+  assert.deepEqual(togglePerson(storage, both[1]), [other]);
 });
 
 

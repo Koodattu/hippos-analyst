@@ -352,7 +352,7 @@ survive local race sorting. Collection messages no longer occupy the main header
 
 Horse and people directories use compact filter bars and 30-row semantic tables.
 Horse filters include breed, gender, age range and upcoming entries. People share
-one role selector; driver/trainer identities remain distinct `(role, id)` records,
+one role selector; a driver and trainer with the same ID share one row,
 and owner/breeder name groups retain their separate provenance. Name filtering is
 literal and Finnish-aware. Debounced search cancels stale requests and restores
 input focus/caret. Sorting and filters apply globally before paging.
@@ -599,7 +599,7 @@ as `data-size` and applied by `applySizes()`.
 
 **Haku** (Ctrl+K) finds horses, people and tracks. Round portraits use the
 assigned local photo; a horse without one gets initials on its registered coat
-colour. A driver's photo is not reused for the same person as a trainer.
+colour. A person's photo is shown in both their roles.
 
 **Tilastot** opens on an overview of races per year, places, race and horse types,
 seasons, distances and winning times. The rankings are on their own tabs. Years

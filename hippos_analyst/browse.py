@@ -6,6 +6,10 @@ import re
 from . import api, directory_index, packing
 
 
+# One Hippos person ID covers both roles.
+PERSON_ROLES = ('driver', 'trainer')
+
+
 def numeric(value):
     match = re.fullmatch(r'(\d+(?:[.,]\d+)?)(?:[a-zA-Z]|=)*', str(value or '').strip())
     return float(match[1].replace(',', '.')) if match else None
@@ -78,7 +82,7 @@ def followed_rows(db, cursor, names, compact):
 def followed_activity(archive, params, today):
     """One snapshot for all followed profiles, including horses linked by current party records."""
     groups = {}
-    for role in ('horse', 'driver', 'trainer', 'owner', 'breeder'):
+    for role in ('horse', 'person', 'driver', 'trainer', 'owner', 'breeder'):
         for identity in params.get(role, []):
             if not identity or len(identity) > 200:
                 raise ValueError('Invalid followed profile')
@@ -120,8 +124,8 @@ def followed_activity(archive, params, today):
     else:
         source = visible(archive,rowids=True)
     subjects = {'horse': horses.union(parties)}
-    for role in ('driver','trainer'):
-        subjects[role] = [identity for kind,identity in groups if kind == role]
+    for role in PERSON_ROLES:
+        subjects[role] = {identity for kind,identity in groups if kind in (role, 'person')}
     for role, identities in subjects.items():
         if not identities:
             continue
@@ -162,8 +166,10 @@ def followed_activity(archive, params, today):
         'SELECT track,number FROM report_fields WHERE date=? AND has_results=1', (today,))}
     cursor = db.execute(query, [today,*args,json.dumps(sorted(recent))])
     for row, entry in followed_rows(db, cursor, names, compact):
-        keys = [('horse', row['horse_id']), ('driver', str(entry.get('driverId'))),
-                ('trainer', str(entry.get('trainerId'))), *parties.get(row['horse_id'], [])]
+        driver, trainer = str(entry.get('driverId')), str(entry.get('trainerId'))
+        # A trainer driving their own horse is still one start.
+        keys = dict.fromkeys([('horse', row['horse_id']), ('driver', driver), ('trainer', trainer),
+                              ('person', driver), ('person', trainer), *parties.get(row['horse_id'], [])])
         upcoming = (row['date'] >= today and not row['result_known'] and
                     (row['date'] != today or (row['track'], row['race_number']) not in settled_today))
         buckets = [groups[key]['upcoming' if upcoming else 'recent'] for key in keys if key in groups
@@ -172,13 +178,16 @@ def followed_activity(archive, params, today):
             continue
         start = {k: row[k] for k in ('date','track','race_number','time','horse_id','program_number','canceled')}
         start['venue'] = row['venue'] or row['city'] or row['track']
-        start['data'] = {k: entry[k] for k in ('horseName','driverName','trainerName','distance','placing',
+        start['data'] = {k: entry[k] for k in ('horseName','driverId','driverName','trainerName','distance','placing',
             'absent','disqualifiedCode','shortKilometerTime','kilometerTime','price') if k in entry}
         for bucket in buckets:
             bucket.append(start)
     for group in groups.values():
         group['upcoming'].reverse()
-        if group['role'] in ('driver', 'trainer'):
+        if group['role'] == 'person':
+            group['roles'] = [part['role'] for part in db.execute("""SELECT role FROM directory_activity
+                WHERE id=? AND role IN ('driver','trainer') ORDER BY entries DESC,role""", (group['id'],))]
+        if group['role'] in ('person', *PERSON_ROLES):
             full_name = names.resolve(group['id'], None)
             if full_name:
                 group['name'] = full_name
@@ -275,6 +284,56 @@ def directory_records(archive, kind, today):
     return result
 
 
+def person_records(archive, today):
+    """One row per person: Hippos uses the same ID for someone's driving and training."""
+    source = directory_records(archive, 'people', today)
+    cached = archive.browse_cache.get('persons') if archive.browse_cache is not None else None
+    if cached and cached[0] is source:
+        return cached[1]
+    people = {}
+    for row, terms in zip(*source[:2]):
+        # Owners and breeders are name groups, so they never join a person.
+        key = row['id'] if row['role'] in PERSON_ROLES else (row['role'], row['id'], row['name'])
+        people.setdefault(key, []).append((row, terms))
+    merged = []
+    for parts in people.values():
+        parts.sort(key=lambda part: -(part[0]['entries'] or 0))
+        rows = [row for row, _ in parts]
+        entries = {row['role']: row for row in rows if row['role'] in PERSON_ROLES}
+        # Totals stay per role, since a trainer driving their own horse is one start in both.
+        record = {**rows[0], 'roles': [row['role'] for row in rows],
+                  'last_date': max((row['last_date'] for row in rows if row['last_date']), default=None),
+                  'next_date': min((row['next_date'] for row in rows if row['next_date']), default=None)}
+        for role in PERSON_ROLES:
+            for total in ('entries', 'horses'):
+                record[f'{role}_{total}'] = entries[role][total] if role in entries else None
+        merged.append((record, tuple('\n'.join(names) for names in zip(*(terms for _, terms in parts)))))
+    merged.sort(key=lambda item: (name_key(item[0]['name']), item[0]['role'], item[0]['id']))
+    result = [record for record, _ in merged], [terms for _, terms in merged], []
+    if archive.browse_cache is not None:
+        archive.browse_cache['persons'] = source, result
+    return result
+
+
+def person_roles(archive, identity):
+    """Roles a person has in the archive, busiest first, and how often both were the same start."""
+    db = archive.db
+    roles = [dict(row) for row in db.execute("""SELECT role,entries FROM directory_activity
+        WHERE id=? AND role IN ('driver','trainer') ORDER BY entries DESC,role""", (identity,))]
+    own = 0
+    if len(roles) == 2:
+        if packing.enabled(db):
+            own = db.execute(f"""SELECT count(*) FROM actors d JOIN runners u ON u.driver=d.id
+                JOIN actors t ON t.id=u.trainer WHERE d.identity=? AND t.identity=d.identity
+                AND result_known(u.absent,u.placing,u.dq) AND {directory_index.entry_filter(db, 'u.id')}""",
+                (identity,)).fetchone()[0]
+        else:
+            own = db.execute(visible(archive) + f"""SELECT count(*) FROM visible v WHERE result_known
+                AND {activity_condition(db, 'driver')} AND {activity_condition(db, 'trainer')}""",
+                (identity, identity)).fetchone()[0]
+    return {'roles': roles, 'own_starts': own}
+
+
 def directory(archive, kind, params):
     prepare(archive)
     offset,query,today = options(params)
@@ -289,11 +348,14 @@ def directory(archive, kind, params):
             if not 0 <= ages[key] <= 60:
                 raise ValueError('Invalid age')
     columns = ('name','breed','age','gender','entries','last_date','next_date') if kind=='horses' else ('name','role','horses','entries','last_date','next_date')
+    combined = kind == 'people' and role == 'all'
+    if combined:
+        columns += ('driver_entries','trainer_entries')
     sort = params.get('sort','')
     direction = params.get('dir') or 'asc'
     if sort and sort not in columns or direction not in ('asc','desc'):
         raise ValueError('Invalid sort')
-    records, search, breeds = directory_records(archive,kind,today)
+    records, search, breeds = person_records(archive,today) if combined else directory_records(archive,kind,today)
     term = query.casefold()
     rows = [row for row, (name, source) in zip(records,search)
             if term in name or term in source] if term else records

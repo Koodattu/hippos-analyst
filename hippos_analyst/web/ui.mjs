@@ -36,6 +36,9 @@ export function dateText(day, options = {}) {
   return dates.get(key).format(new Date(`${day}T12:00:00Z`));
 }
 
+// Busiest role first: "Valmentaja ja ohjastaja".
+export const roleText = roles => new Intl.ListFormat('fi').format(roles.map((role,i) => i ? t[role].toLowerCase() : t[role]));
+
 export const badge = (label, cls = '') => `<span class="badge ${cls}">${e(label)}</span>`;
 export const empty = (title, hint, action = '') => `<div class="empty">${icon('search')}<h2>${e(title)}</h2>${hint ? `<p>${e(hint)}</p>` : ''}${action}</div>`;
 

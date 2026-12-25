@@ -151,15 +151,18 @@ class StorageTests(unittest.TestCase):
         runner = dict(self.runner, driverId='12', trainerId='34', driverName='J. Test',
                       driverFirstName='Jane', driverLastName='Test', trainerName='Rae Trainer',
                       price='100', placing='1', record=None)
-        self.save('runners', [runner])
+        own = dict(runner, horseId='77', programNumber='9', placing='2', driverId='56', trainerId='56')
+        self.save('runners', [runner, own])
         def read():
             archive = server.Archive(self.db)
             return [archive.race(day, 'H', '1'), archive.person('driver', '12', day),
                     archive.horse(test_server.HORSE),
-                    server.endpoint(archive, '/api/followed', dict(today=[day], driver=['12'])),
+                    server.endpoint(archive, '/api/followed', dict(today=[day], driver=['12'], person=['34','56'])),
+                    server.endpoint(archive, '/api/activity', dict(today=[day], role=['driver'], id=['56'])),
                     server.endpoint(archive, '/api/activity', dict(today=[day], role=['trainer'], id=['34'])),
                     server.endpoint(archive, '/api/analytics', dict(today=[day], role=['driver']))]
         expected = read()
+        self.assertEqual(expected[4]['own_starts'], 1)
         old = self.path
         self.switch()
         self.assertEqual(read(), expected)
@@ -172,7 +175,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(server.endpoint(server.Archive(self.db), '/api/followed',
                                          dict(today=[day], owner=['unknown']))[0]['recent'], [])
         self.save('races', [dict(self.races[0], status='2', startType='TOTO')])
-        self.save('runners', [runner])
+        self.save('runners', [runner, own])
         current = read()
         self.assertEqual(current[0]['entries'][0]['driverId'], '12')
         self.assertEqual(current[-1]['rows'][0]['money'], 100)

@@ -69,7 +69,7 @@ test('avatars fall back from photo to coat colour and initials', () => {
   assert.doesNotMatch(avatar('driver','1','A'),/<img/);
 });
 
-test('search results escape names and keep person roles apart', () => {
-  const html = clean(searchResults({horses:[{id:'1',name:'<img>',breed:'S'}],people:[{id:'2',role:'trainer',name:'Aino'}],tracks:[]},'#/home'));
-  assert.ok(html.includes('&lt;img&gt;') && /role=trainer/.test(html));
+test('search results escape names and show one person with both roles', () => {
+  const html = clean(searchResults({horses:[{id:'1',name:'<img>',breed:'S'}],people:[{id:'2',role:'trainer',roles:['trainer','driver'],name:'Aino'}],tracks:[]},'#/home'));
+  assert.ok(html.includes('&lt;img&gt;') && /role=trainer/.test(html) && html.includes('Valmentaja ja ohjastaja'));
 });

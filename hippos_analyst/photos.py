@@ -174,11 +174,17 @@ def import_commons(db, kind, entity_id, expected_name, title, identity_note, rep
     return get(db, kind, entity_id)
 
 
+def sharing(kind):
+    """A driver and a trainer with the same ID are one person, so they share a photo."""
+    return (kind,) if kind == 'horse' else ('driver', 'trainer')
+
+
 def get(db, kind, entity_id):
     identity(kind, entity_id)
     row = db.execute('SELECT a.sha256,a.width,a.height,a.metadata FROM profile_photos p '
-                     'JOIN photo_assets a ON a.sha256=p.asset_hash WHERE p.kind=? AND p.entity_id=?',
-                     (kind, entity_id)).fetchone()
+                     'JOIN photo_assets a ON a.sha256=p.asset_hash '
+                     'WHERE p.kind IN (SELECT value FROM json_each(?)) AND p.entity_id=? ORDER BY p.kind=? DESC LIMIT 1',
+                     (json.dumps(sharing(kind)), entity_id, kind)).fetchone()
     if not row:
         return None
     metadata = json.loads(row['metadata'])
@@ -199,7 +205,8 @@ def avatars(db, subjects):
                 """SELECT horse_id,json_extract(data,'$.color') AS coat FROM horse_profiles
                 WHERE horse_id IN (SELECT value FROM json_each(?)) AND length(coat)>1""", (wanted,))}
         for identifier, digest in db.execute("""SELECT entity_id,asset_hash FROM profile_photos
-                WHERE kind=? AND entity_id IN (SELECT value FROM json_each(?))""", (kind, wanted)):
+                WHERE kind IN (SELECT value FROM json_each(?)) AND entity_id IN (SELECT value FROM json_each(?))
+                ORDER BY kind=?""", (json.dumps(sharing(kind)), wanted, kind)):
             faces.setdefault(identifier, {})['photo'] = f'/media/{digest}.jpg'
         if faces:
             result[kind] = faces

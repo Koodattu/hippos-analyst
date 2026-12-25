@@ -44,7 +44,8 @@ python -m hippos_analyst remove-photo --kind horse --id 1176323680446942215
 `photo_assets` stores the JPEG bytes, SHA-256, dimensions and source metadata in
 SQLite. `profile_photos` assigns an asset to `(kind, exact string ID)` and records
 the checked archive name and identity evidence. Driver and trainer assignments
-are separate, even when their IDs coincide. Identical bytes are shared; replacing
+are stored separately. When the same ID has a photo in only one of those roles, it
+is shown in both, since the ID is one person. Identical bytes are shared; replacing
 or removing the final reference removes the unused asset atomically.
 
 Horse/person reads, activity and preview responses include optional `photo`

@@ -13,7 +13,7 @@ class PersonNameTests(unittest.TestCase):
     tearDown = test_server.ArchiveTests.tearDown
     save = test_server.ArchiveTests.save
 
-    def test_shared_id_expands_names_everywhere_without_merging_roles_or_sources(self):
+    def test_shared_id_expands_names_everywhere_without_changing_sources(self):
         self.save('runners', [{**self.runner, 'driverId': '2576121652984750609',
                               'driverName': 'A Ala-Rantala', 'trainerId': '2576121652984750609',
                               'trainerName': 'Antti Ala-Rantala'}])
@@ -27,7 +27,7 @@ class PersonNameTests(unittest.TestCase):
             rows = browse.directory(Archive(self.db), 'people', {'today': DAY, 'q': query})['rows']
             self.assertEqual(rows[0]['name'], 'Antti Ala-Rantala')
         rows = browse.directory(Archive(self.db), 'people', {'today': DAY})['rows']
-        self.assertEqual({(r['role'], r['id']) for r in rows}, {('driver', identity), ('trainer', identity)})
+        self.assertEqual([(r['id'], r['roles']) for r in rows], [(identity, ['driver', 'trainer'])])
         self.assertEqual(archive.person('driver', identity, DAY)['person']['name'], 'Antti Ala-Rantala')
         activity = browse.activity(Archive(self.db), {'today': DAY, 'role': 'driver', 'id': identity})
         self.assertEqual(activity['person']['source_name'], 'A Ala-Rantala')

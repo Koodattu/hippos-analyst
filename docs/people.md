@@ -5,6 +5,25 @@ changes were needed. The current 1,722 entries contain 411 distinct driver IDs
 and 845 distinct trainer IDs. These are role-specific counts, not a combined
 count of unique people or the complete Hippos register.
 
+## One profile per person (25 December 2026)
+
+Hippos uses one person ID for driving and training, so a driver and a trainer
+with the same ID are one person. In the archive to 25 November 2026 this turns
+2,753 driver and 3,951 trainer rows into 4,711 people.
+
+- **Ihmiset** and **Haku** list a person once, with every role they have. Choosing
+  a role still lists that role alone.
+- A profile switches between **Ohjastajana** and **Valmentajana**. Statistics,
+  tracks and years stay per role and are never summed: a trainer driving their own
+  horse has one start in both. The profile counts those shared starts separately.
+- Following covers both roles, and a shared start appears once. Lists saved in a
+  browser earlier, including the same person saved in both roles, keep working.
+- Leaderboards and prediction features are unchanged and role-specific.
+- Owners and breeders are name groups without a person ID and are never joined to
+  a person. Equal names with different IDs stay separate people.
+
+The merge happens when reading. Stored data and `directory_activity` are unchanged.
+
 ## User journeys
 
 - **Ihmiset → Ohjastajat / Valmentajat**: Finnish case-insensitive literal name
@@ -26,7 +45,7 @@ A trainer is an assignment on a particular archived race entry. It does not
 establish the horse's current trainer, stable or ownership. Names may be
 abbreviated. The latest observed name for each role is expanded only when the
 same exact Hippos person ID has one unambiguous compatible full name in visible
-entries. Role profiles and statistics remain keyed by `(role, exact string ID)`;
+entries. Statistics remain keyed by `(role, exact string ID)`;
 name similarity alone never establishes identity. See the verification below.
 
 ## Read API and storage
@@ -38,7 +57,15 @@ name similarity alone never establishes identity. See the verification below.
   or `history`; omitted selects upcoming when available, otherwise history.
   `from` is the caller's Helsinki calendar date, not a source-fetch instruction.
 
-Both queries reconcile latest successful calendar and race-list membership before
+- `/api/directory/people` with `role=all` returns one row per person with `roles`
+  (busiest first), `driver_entries`, `driver_horses`, `trainer_entries` and
+  `trainer_horses`. `role` is the busiest role. The two entry counts are sortable.
+- `/api/activity` for a driver or trainer adds `roles` with entry counts and
+  `own_starts`, the finished starts where the person both drove and trained.
+- `/api/followed?person=...` returns both roles of a person as one profile. The
+  older `driver` and `trainer` parameters still work.
+
+The first two queries reconcile latest successful calendar and race-list membership before
 counting or paging. Removed races do not consume page slots; refreshed fields
 replace old relationships. Invalid roles, periods and offsets are rejected.
 Stale valid offsets clamp to the last available page.

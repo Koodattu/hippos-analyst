@@ -153,6 +153,19 @@ class ArchiveTests(unittest.TestCase):
         self.save('races', self.races[1:])
         self.assertEqual(read()['driver','12']['recent'], [])
 
+    def test_following_a_person_covers_both_roles_and_counts_a_shared_start_once(self):
+        runner = {**self.runner, 'driverId':'12', 'trainerId':'12', 'placing':'1'}
+        self.save('runners', [runner, {**runner, 'horseId':'98', 'programNumber':'8', 'trainerId':'34'},
+                              {**runner, 'horseId':'99', 'programNumber':'9', 'driverId':'56'}])
+        self.save('runners', [{**runner, 'placing':'0'}], number='2')
+        person, driver, trainer = endpoint(Archive(self.db), '/api/followed',
+            {'person':['12'], 'driver':['12'], 'trainer':['12'], 'today':[DAY]})
+        programs = lambda group, period: sorted(s['program_number'] for s in group[period])
+        self.assertEqual(person['roles'], ['driver','trainer'])
+        self.assertEqual(programs(person,'recent'), sorted({*programs(driver,'recent'), *programs(trainer,'recent')}))
+        self.assertEqual((len(person['recent']), len(driver['recent']), len(trainer['recent'])), (3,2,2))
+        self.assertEqual(len(person['upcoming']), 1)
+
     def test_followed_recent_limit_is_per_profile_and_upcoming_is_earliest_first(self):
         races = [{**self.races[0], 'startNumber':str(n), 'plannedTime':f'{10+n}:00'} for n in range(1,10)]
         self.save('races', races)

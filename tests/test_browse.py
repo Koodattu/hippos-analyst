@@ -33,17 +33,44 @@ class BrowseTests(unittest.TestCase):
         self.assertEqual(self.read('directory/horses', min_age=1)['total'], 0)
         self.assertEqual(self.read('directory/horses', upcoming=1)['total'], 0)
 
-    def test_people_union_preserves_role_id_and_name_group_identity(self):
+    def test_people_union_joins_roles_by_person_id_but_not_name_groups(self):
         self.field(2)
         self.db.execute("INSERT INTO horse_profiles VALUES('1','{}',100)")
         for role in ('owner','breeder'):
             self.db.execute('INSERT INTO horse_parties VALUES(?,?,?,?)', ('1',role,'Nimi 01','a'*64))
         data = self.read('directory/people', q='nimi 01')
-        self.assertEqual(data['total'],4)
-        self.assertEqual({(r['role'],r['id']) for r in data['rows']},
-                         {('driver','1'),('trainer','1'),('owner','a'*64),('breeder','a'*64)})
+        self.assertEqual(data['total'],3)
+        self.assertEqual({(*r['roles'],r['id']) for r in data['rows']},
+                         {('driver','trainer','1'),('owner','a'*64),('breeder','a'*64)})
         self.assertEqual(self.read('directory/people',role='owner')['total'],1)
         self.assertIsNone(next(r for r in data['rows'] if r['role']=='owner')['entries'])
+
+    def pair(self):
+        """Person 5 drives their own horse, drives for a namesake and trains for driver 6."""
+        runner = {**self.runner, 'driverId':'5', 'driverName':'Aino Test', 'trainerId':'5', 'trainerName':'Aino Test'}
+        self.save('runners', [{**runner, 'placing':'1'},
+            {**runner, 'horseId':'2', 'programNumber':'2', 'placing':'2', 'trainerId':'7'},
+            {**runner, 'horseId':'3', 'programNumber':'3', 'placing':'3', 'trainerId':'7'},
+            {**runner, 'horseId':'4', 'programNumber':'4', 'placing':'4', 'driverId':'6', 'driverName':'Muu'}])
+
+    def test_one_row_per_person_keeps_totals_per_role_and_never_joins_namesakes(self):
+        self.pair()
+        rows = {r['id']:r for r in self.read('directory/people', sort='driver_entries', dir='desc')['rows']}
+        self.assertEqual(list(rows), ['5','6','7'])
+        self.assertEqual((rows['5']['role'], rows['5']['roles']), ('driver', ['driver','trainer']))
+        self.assertEqual((rows['5']['driver_entries'], rows['5']['trainer_entries']), (3,2))
+        self.assertEqual((rows['7']['name'], rows['7']['roles'], rows['7']['driver_entries']), ('Aino Test', ['trainer'], None))
+        self.assertEqual({r['id'] for r in self.read('directory/people', role='trainer')['rows']}, {'5','7'})
+        with self.assertRaises(ValueError):
+            self.read('directory/people', role='trainer', sort='driver_entries')
+
+    def test_profile_lists_both_roles_and_the_starts_they_share(self):
+        self.pair()
+        for role, results in (('driver',3), ('trainer',2)):
+            data = self.read('activity', role=role, id='5', period='history')
+            self.assertEqual(data['roles'], [{'role':'driver','entries':3}, {'role':'trainer','entries':2}])
+            self.assertEqual((data['own_starts'], data['summary']['results']), (1, results))
+        self.assertEqual([r['role'] for r in self.read('activity', role='driver', id='6')['roles']], ['driver'])
 
     def test_dates_distinguish_past_from_future_and_removed_membership(self):
         self.save('runners',[{**self.runner,'driverId':'123','driverName':'Ääni'}])
@@ -64,8 +91,8 @@ class BrowseTests(unittest.TestCase):
                                    driverName='Ari Korpi', trainerName='Ari Korpi')], number='2')
         self.save('races', self.races[:2])
         rows = self.read('directory/people')['rows']
-        self.assertEqual([(r['role'], r['name'], r['entries'], r['horses']) for r in rows],
-                         [('driver', 'Antti Korpi', 2, 1), ('trainer', 'Antti Korpi', 2, 1)])
+        self.assertEqual([(r['name'], r['driver_entries'], r['driver_horses'],
+                           r['trainer_entries'], r['trainer_horses']) for r in rows], [('Antti Korpi', 2, 1, 2, 1)])
         counts = {r['id']: r['entries'] for r in self.read('directory/horses')['rows']}
         self.assertEqual(counts, {HORSE: 2, '22': 0})
 
@@ -188,8 +215,8 @@ class BrowseTests(unittest.TestCase):
         self.field(2)
         cache = {}
         params = {'today':DAY}
-        self.assertEqual(browse.directory(Archive(self.db,cache),'people',params)['total'],4)
-        self.assertEqual(browse.directory(Archive(self.db,cache),'people',{**params,'q':'01'})['total'],2)
+        self.assertEqual(browse.directory(Archive(self.db,cache),'people',params)['total'],2)
+        self.assertEqual(browse.directory(Archive(self.db,cache),'people',{**params,'q':'01'})['total'],1)
         self.save('runners',[{**self.runner,'driverId':'9','driverName':'Uusi'}])
         result = browse.directory(Archive(self.db,cache),'people',params)
         self.assertEqual(result['total'],1)

@@ -393,6 +393,11 @@ def required(params, key):
     return value
 
 
+def picture_role(profile):
+    # Either role finds the same portrait.
+    return 'driver' if profile['role'] == 'person' else profile['role']
+
+
 def pictured(path, result):
     """Horses and people a list names, by role, so their portraits can travel with it."""
     if path == '/api/race':
@@ -421,7 +426,7 @@ def pictured(path, result):
             subjects[role] += [w[role + 'Id'] for w in winners]
         return subjects
     if path == '/api/followed':
-        return {role: [p['id'] for p in result if p['role'] == role] for role in photos.KINDS}
+        return {role: [p['id'] for p in result if picture_role(p) == role] for role in photos.KINDS}
     return None
 
 
@@ -433,7 +438,7 @@ def endpoint(archive, path, params):
     faces = photos.avatars(archive.db, subjects)
     if path == '/api/followed':
         for profile in result:
-            profile['avatar'] = faces.get(profile['role'], {}).get(profile['id'])
+            profile['avatar'] = faces.get(picture_role(profile), {}).get(profile['id'])
     else:
         result['avatars'] = faces
     return result
@@ -462,7 +467,8 @@ def read(archive, path, params):
     if path in ('/api/directory/horses', '/api/directory/people', '/api/activity', '/api/preview'):
         required(params, 'today')
         if path == '/api/activity':
-            return browse.activity(archive, flat)
+            result = browse.activity(archive, flat)
+            return result | browse.person_roles(archive, flat['id']) if result['person'] else result
         if path == '/api/preview':
             return browse.preview(archive, flat)
         return browse.directory(archive, path.rsplit('/', 1)[-1], flat)
