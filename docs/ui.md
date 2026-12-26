@@ -590,8 +590,9 @@ result and has not passed its start time. The calendar is one click away.
 The site's name in the header is the front page. **Ennusteet** and **Aineisto**
 serve people who follow the models and the collection, so they stand apart at the
 right edge without icons. Below 1100px a bottom bar holds Etusivu, Kalenteri,
-Haku, Hevoset and **Lisää**, which opens the rest within reach of a thumb. From 1200px the calendar uses two
-independently scrolling panes; at 760px and below, table rows become cards.
+Haku, Hevoset and **Lisää**, which opens the rest within reach of a thumb. From 1200px the calendar's
+race days stay beside the race with their own scroll, while the race scrolls with
+the page, so its scrollbar is the window's; at 760px and below, table rows become cards.
 
 The site follows the system's light or dark theme until the button in the header
 is used, after which the choice is stored in the browser. `theme.js` runs before
@@ -615,16 +616,25 @@ vuodet**, with a map, totals per track and year, and playback of a horse's start
 - **A name comes with its picture.** `entity()` in `ui.mjs` draws every horse,
   driver, trainer and track as a round picture and a name; `raceEntity()` does it
   for a race at a track. Without a photo the circle has initials.
-- **Two highlights, everywhere.** A row or card under the pointer, or an opened
-  one, gets the faint `--hover`. The thing itself (a name, button, bookmark, tab
-  or number) gets `--accent-soft` with accent text, and so does whatever is
-  selected. New controls join the shared selector under "States" in `styles.css`
-  and do not get a hover of their own. Nothing is underlined.
+- **Two surfaces.** White panels lie directly on the grey page. Inside a panel,
+  space and thin lines separate things; there are no filled boxes within it.
+- **Three steps of cobalt.** `--accent-soft` can be pressed (buttons, race
+  numbers), `--accent-mid` is under the pointer and solid `--accent` is chosen. A
+  name or link rests without a fill and takes the first step under the pointer. A
+  row under the pointer gets the faint `--hover`. New controls join the shared
+  selectors under "States" in `styles.css`. Nothing is underlined.
 - **Colour has a job.** Greys carry the page, cobalt marks what can be used or is
   chosen, and gold, silver and bronze belong to placings. Prediction models have
   names, not colours. Only a form's main button is filled.
-- **A race or start number is an outlined square** (`.cloth`), and a result is a chip
-  (`placeChip()`, `formChips()`).
+- **A race number is a filled tile** (`raceNumber()`): blue while the race is ahead,
+  grey once it is over, solid when open. A horse's start number is an outlined
+  square (`.cloth`), and a result is a chip (`placeChip()`, `formChips()`).
+- **A race says whether it has been run.** `raceState()` gives **Tulossa**,
+  **Odottaa tuloksia** (start time passed), **Ajettu** or **Tulokset puuttuvat**
+  beside its heading. A race with results opens in the order of finish with
+  **Sija** first; horses that did not start come last. It shows time and prize
+  instead of recent form, so the only medals are that race's own. The other
+  columns keep the same order in both, and **Kerroin** appears when there are odds.
 - **No text that the reader can do without.** A heading, a number and its label are
   enough. Method notes go to a tip on the heading they explain, and a line appears
   in the page only when something is missing or has gone wrong.
@@ -638,8 +648,8 @@ vuodet**, with a map, totals per track and year, and playback of a horse's start
 - **Sources stay on the profile.** A photo's origin, the update time and the
   limits of the data are on the page of that horse, person or track, closed by
   default. A photo's creator and licence stay visible there.
-- **An opened row uses the whole width** as one tinted block without inner boxes: a
-  summary beside the latest starts, and for a runner the driver and trainer beside
+- **An opened row is a cobalt band**, and its details lie below it as white panels on
+  the page's grey, across the whole width: a summary beside the latest starts, and for a runner the driver and trainer beside
   or below them. It leaves out totals that its row already shows.
 - **One forecast column.** The leading model's percentage is the cell's main number
   and the newest CatBoost is the small one below it. The column sorts by the former.

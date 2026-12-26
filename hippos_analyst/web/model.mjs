@@ -76,6 +76,17 @@ export function dateRange(params, overview, today) {
   return { from: addDays(today, -1), to: addDays(today, 6) };
 }
 
+// Results come first: a race with them has been run, whatever the clock says.
+export function raceState(race, date, today, clock) {
+  if (race.has_results) return 'finished';
+  if (date < today) return 'missing';
+  return date === today && race.data?.plannedTime && race.data.plannedTime < clock ? 'waiting' : 'upcoming';
+}
+
+export function byStartTime(races) {
+  return [...races].sort((a,b) => (a.data.plannedTime || '99').localeCompare(b.data.plannedTime || '99'));
+}
+
 export function calendarSelection(meetings, params, today) {
   const waiting = race => race.entry_count > 0 && !race.has_results;
   const meeting = meetings.find(m => m.date === params.day && m.track === params.course)
@@ -186,7 +197,9 @@ export function orderEntries(entries, order, form = {}, toto = null, prediction 
     const x = value(a), y = value(b);
     const compared = x == null || y == null ? Number(x == null) - Number(y == null)
       : (typeof x === 'number' ? x - y : collator.compare(x, y)) * (params.dir === 'desc' ? -1 : 1);
-    return compared || Number(a.programNumber) - Number(b.programNumber) || String(a.horseId).localeCompare(String(b.horseId));
+    // Horses that ran come before those that never started.
+    const started = params.sort === 'placing' ? Number(hasResult(b)) - Number(hasResult(a)) : 0;
+    return compared || started || Number(a.programNumber) - Number(b.programNumber) || String(a.horseId).localeCompare(String(b.horseId));
   });
 }
 

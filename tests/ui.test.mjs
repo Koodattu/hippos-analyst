@@ -2,7 +2,7 @@ import { entity, formChips, forecastChanges } from '../hippos_analyst/web/ui.mjs
 import { coverageReport, predictionReport, study, liveComparison } from '../hippos_analyst/web/reports.mjs';
 import { loadSaved, toggleSaved, loadPeople, togglePerson, followedQuery } from '../hippos_analyst/web/saved.mjs';
 import { personReference, personReturnRoute, returnContext, sameView } from '../hippos_analyst/web/model.mjs';
-import { showRaceDistance, podiumPlace, compareFollowed } from '../hippos_analyst/web/model.mjs';
+import { showRaceDistance, podiumPlace, compareFollowed, raceState, byStartTime } from '../hippos_analyst/web/model.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { coverageState, hasResult, isWinner, historyStats, resultText, kilometerTime, splitStarts, orderEntries, localDay, addDays, route, parseRoute, dateRange, escapeHtml, calendarSelection, calendarParams, calendarPage, raceOrder, withRaceOrder, horseReturnRoute } from '../hippos_analyst/web/model.mjs';
@@ -255,6 +255,28 @@ test('result sorting keeps ties stable and puts unknown results and scratches la
   assert.deepEqual(orderEntries(entries, 'result').map(e => e.programNumber), ['3', '7', '4', '8', '10']);
   assert.deepEqual(orderEntries(entries, 'program').map(e => e.programNumber), ['3', '4', '7', '8', '10']);
   assert.equal(entries[0].programNumber, '10');
+});
+
+test('horses that ran without a placing come before those that never started', () => {
+  const entries = [{programNumber:'1',absent:true},{programNumber:'2',placing:'0',disqualifiedCode:'hpl'},{programNumber:'3',placing:'1'}];
+  assert.deepEqual(orderEntries(entries,{sort:'placing',dir:'asc'}).map(e=>e.programNumber),['3','2','1']);
+});
+
+test('a race is over only when it has results, and one past its time waits for them', () => {
+  const race = (plannedTime,has_results=false) => ({has_results,data:{plannedTime}});
+  const state = (r,date='2026-12-26') => raceState(r,date,'2026-12-26','15:35');
+  assert.equal(state(race('16:00',true)),'finished');
+  assert.equal(state(race('15:29')),'waiting');
+  assert.equal(state(race('15:51')),'upcoming');
+  assert.equal(state(race(null)),'upcoming');
+  assert.equal(state(race('13:00'),'2026-12-27'),'upcoming');
+  assert.equal(state(race('13:00'),'2026-12-25'),'missing');
+});
+
+test('races stand in the order they are run, those without a time last', () => {
+  const races = [['1','13:00'],['2',undefined],['31','12:00']].map(([number,plannedTime])=>({number,data:{plannedTime}}));
+  assert.deepEqual(byStartTime(races).map(r=>r.number),['31','1','2']);
+  assert.equal(races[0].number,'1');
 });
 
 test('Helsinki calendar dates stay correct around midnight and DST', () => {

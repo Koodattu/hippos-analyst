@@ -53,6 +53,10 @@ export function dateText(day, options = {}) {
 // Busiest role first: "Valmentaja ja ohjastaja".
 export const roleText = roles => new Intl.ListFormat('fi').format(roles.map((role,i) => i ? t[role].toLowerCase() : t[role]));
 
+// A race number is a filled tile: blue while the race is ahead, grey once it is over.
+export const raceNumber = (number, over, hint = t.race(number)) =>
+  `<span class="race-number${over ? ' over' : ''}" aria-hidden="true">${e(number)}</span><span class="sr-only">${e(hint)}${over ? `, ${e(t.raceStates.finished.toLowerCase())}` : ''}</span>`;
+
 export const badge = (label, cls = '') => `<span class="badge ${cls}">${e(label)}</span>`;
 export const empty = (title, hint, action = '') => `<div class="empty">${icon('search')}<h2>${e(title)}</h2>${hint ? `<p>${e(hint)}</p>` : ''}${action}</div>`;
 
