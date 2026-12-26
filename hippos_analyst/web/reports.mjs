@@ -24,7 +24,7 @@ function collection(data) {
   const {pending,refreshes,blocking,paused,cooling,new_days_week,successes_day} = data;
   const queued = Object.values(pending).reduce((a,b)=>a+b,0);
   const state = paused ? t.pausedHint : blocking ? t.failedHint(blocking) : cooling ? t.cooling : '';
-  return `<section class="panel"><h2>${e(t.archiveProgress)}</h2>
+  return `<section class="section"><h2>${e(t.archiveProgress)}</h2>
     ${state ? `<p class="attention" role="status">${e(state)}</p>` : ''}
     <dl class="counts">${pair(t.successDay,successes_day)}${pair(t.firstDays,new_days_week)}
       ${pair(t.queueNow,queued)}${queued ? pair(t.queueRefresh,refreshes) : ''}
@@ -33,7 +33,7 @@ function collection(data) {
 
 function failures({isolated,isolated_count}, tracks, dateText) {
   if (!isolated_count) return '';
-  return `<section class="panel"><h2>${e(t.partialFailures(count(isolated_count)))}</h2>${[true,false].map(duplicate=>{
+  return `<section class="section"><h2>${e(t.partialFailures(count(isolated_count)))}</h2>${[true,false].map(duplicate=>{
     const jobs = isolated.filter(job=>!!job.duplicate===duplicate);
     return jobs.length ? `<p>${e(duplicate?t.duplicateRunner:t.unavailableField)}</p><ul class="gaps">${jobs.map(job=>`<li><a href="${e(route('calendar',{from:job.date,to:job.date,day:job.date,course:job.track,number:job.number}))}"><b>${e(dateText(job.date))}</b> ${e(tracks[job.track]||job.track)}, ${e(t.race(job.number).toLowerCase())}</a></li>`).join('')}</ul>` : '';
   }).join('')}</section>`;
@@ -41,7 +41,7 @@ function failures({isolated,isolated_count}, tracks, dateText) {
 
 function annual(years) {
   const max = Math.max(...years.map(y=>y.races));
-  return `<section class="panel"><h2>${e(t.annualRaces)}</h2>
+  return `<section class="section"><h2>${e(t.annualRaces)}</h2>
     <div class="year-row chart-header">${t.annualColumns.map((x,i)=>`<span ${i===3?`data-tip="${e(t.annualResults)}" tabindex="0"`:''}>${e(x)}</span>`).join('')}</div>
     ${years.map(y=>`<a class="year-row" href="${e(route('calendar',{from:y.first,to:y.last}))}">
       <b>${e(y.year)}</b><span>${count(y.days)}</span><span>${bar(y.races,max)}${count(y.races)}</span>
@@ -53,7 +53,7 @@ export function coverageReport(data, tracks, dateText) {
   return `<div class="report">
     <dl class="inventory">${totals.map((n,i)=>pair(t.archiveTotals[i],n)).join('')}</dl>
     <div class="coverage-grid"><div>
-      <section class="panel"><h2>${e(t.knownCoverage)}</h2>
+      <section class="section"><h2>${e(t.knownCoverage)}</h2>
         ${measure(t.calendarSpan,data.days,data.span,'',true)}
         ${data.gaps?.length ? `<p>${e(t.recentGaps)} · ${data.gaps.map(gap=>e(gap.first===gap.last
           ? dateText(gap.first) : dateText(gap.first)+'–'+dateText(gap.last))).join(', ')}</p>` : ''}
@@ -104,25 +104,25 @@ export function study(data, split, tracks, dateText) {
       ${pair(t.studyPriced,s.matched)}${pair(t.studyWarmup,s.warmup)}
     </dl>
     <div class="report-grid thirds">
-      <section class="panel">${title(t.studyMarket,t.studyOdds)}
+      <section class="section">${title(t.studyMarket,t.studyOdds)}
         ${matched(s)}
         ${s.matched ? `<dl class="counts">${models.map(([model,prefix,,interval])=>`<div data-tip="${e(t.studyInterval(...interval.map(v=>points(100*v))))}"><dt>${e(t.studyGap(model))}</dt><dd>${e(t.points(points(100*(s[prefix+'model_hits']-s.market_hits)/s.matched)))}</dd></div>`).join('')}</dl>` : `<p>${e(t.noMarket)}</p>`}
       </section>
-      <section class="panel"><h2>${e(t.studyAll)}</h2>
+      <section class="section"><h2>${e(t.studyAll)}</h2>
         ${scores(s,false)}
         ${s.matched ? `${title(t.predictionMetrics,t.lossTip,'h3')}<dl class="counts">${losses.map(([label,value])=>pair(label,value/s.matched)).join('')}</dl>` : ''}
       </section>
-      <section class="panel"><h2>${e(t.studyLatest(dateText(block.first),dateText(block.last)))}</h2>
+      <section class="section"><h2>${e(t.studyLatest(dateText(block.first),dateText(block.last)))}</h2>
         ${matched(recent)}
       </section>
     </div>
-    <section class="panel"><div class="toolbar"><h2>${e(t.studyBreakdown)}</h2>
+    <section class="section"><div class="toolbar"><h2>${e(t.studyBreakdown)}</h2>
       <nav class="tabs" aria-label="${e(t.studyBreakdown)}">${Object.entries(axes).map(([id,label])=>
         `<a href="#/predictions?study=${id}" ${axis===id?'aria-current="page"':''}>${e(label)}</a>`).join('')}</nav></div>
       ${breakdown(true)}
       <details><summary>${e(t.studyAll)}</summary>${breakdown(false)}</details>
     </section>
-    <details class="panel"><summary>${e(t.studyMethod)}</summary>
+    <details class="section"><summary>${e(t.studyMethod)}</summary>
       <p>${e(t.studyProtocol)}</p>
       <dl class="counts">${neural ? pair(t.studyTrained,active.train.races) : ''}
       ${data.training ? `<div><dt>${e(t.studyProgress(dateText(data.training.since)))}</dt><dd>${count(data.training.races)} / ${count(data.training.target)}</dd></div>` : ''}</dl>
@@ -135,7 +135,7 @@ export function study(data, split, tracks, dateText) {
 function trend(rows,dateText) {
   const weekly = rows[0].weekly;
   const rate = (n,total,cls) => `<span>${bar(n,total,cls)}${e(ratio(n,total))}</span>`;
-  return `<section class="panel"><h2>${e(weekly?t.weeklyHits:t.monthlyHits)}</h2>
+  return `<section class="section"><h2>${e(weekly?t.weeklyHits:t.monthlyHits)}</h2>
     <div class="trend-row chart-header">${[t.periodStarts,t.modelPick,t.favorite,t.matchedRaces].map(s=>`<span>${e(s)}</span>`).join('')}</div>
     ${rows.map(row=>`<div class="trend-row"><time datetime="${e(row.first)}">${e(weekly?dateText(row.first):row.first.slice(0,7))}</time>
       ${rate(row.model,row.races,'')}${rate(row.market,row.races,'market')}<span>${count(row.races)}</span></div>`).join('')}</section>`;
@@ -148,7 +148,7 @@ export function liveComparison(paired) {
   const bars = x => `<div class="measures">${measure(t.neural,x.neural,x.races)
     + (x.cat5!=null ? measure(t.cat5,x.cat5,x.races) : '')
     + measure(t.cat,x.cat,x.races)+measure(t.marketPick,x.market,x.races,'market')}</div>`;
-  return `<section class="panel report live-comparison">${title(t.threePicks,t.pairedNote)}
+  return `<section class="section report live-comparison">${title(t.threePicks,t.pairedNote)}
     ${current.races ? bars(current) : `<p>${e(expanded ? t.waitingCat5 : t.waitingPairs)} ${e(t.neuralSaved(count(paired.saved)))}</p>`}
     ${current.races<paired.races ? `<details><summary>${e(t.previousPairs)}</summary>${bars(paired)}</details>` : ''}
   </section>`;
@@ -167,11 +167,11 @@ export function predictionReport(data,dateText) {
   return `<div class="report">
     ${data.simulation?'':`<nav class="mode-records" aria-label="${e(t.modelRecords)}">${modes}</nav>`}
     <div class="report-grid thirds">
-      <section class="panel">${title(t.matchedPicks,c.races ? t.matchedNote : '')}
+      <section class="section">${title(t.matchedPicks,c.races ? t.matchedNote : '')}
         ${c.races?`${measure(t.modelPick,c.model,c.races)}${measure(t.favorite,c.market,c.races,'market')}`:s.evaluated?`<p>${e(t.noMarket)}</p>`:`<p>${e(t.predictionNoResults)}</p>`}
         ${s.evaluated>c.races ? measure(t.allModelHits,s.hits,s.evaluated) : ''}
       </section>
-      <section class="panel"><h2>${e(t.predictionScope)}</h2>
+      <section class="section"><h2>${e(t.predictionScope)}</h2>
         <dl class="counts">${pair(t.analyzed,s.saved)}${pair(t.predictionEligible,s.eligible)}
           ${pair(t.noResultMatch,s.saved-s.eligible+absent)}
           ${pair(t.missingEstimate,absent)}
@@ -179,7 +179,7 @@ export function predictionReport(data,dateText) {
         ${measure(t.scoredRatio,s.evaluated,s.eligible)}
         ${Object.keys(data.excluded).length?`<details><summary>${e(t.predictionExcluded)}</summary><dl class="counts">${Object.entries(data.excluded).map(([key,n])=>pair(t.predictionReasons[key]||t.unknown,n)).join('')}</dl></details>`:''}
       </section>
-      ${s.evaluated?`<section class="panel">${title(t.rankTitle,t.rankHint)}
+      ${s.evaluated?`<section class="section">${title(t.rankTitle,t.rankHint)}
         ${s.ranks.map((n,i)=>measure(t.rankBands[i],n,s.evaluated)).join('')}
       </section>`:''}
     </div>

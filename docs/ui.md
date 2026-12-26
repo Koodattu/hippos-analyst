@@ -616,8 +616,10 @@ vuodet**, with a map, totals per track and year, and playback of a horse's start
 - **A name comes with its picture.** `entity()` in `ui.mjs` draws every horse,
   driver, trainer and track as a round picture and a name; `raceEntity()` does it
   for a race at a track. Without a photo the circle has initials.
-- **Two surfaces.** White panels lie directly on the grey page. Inside a panel,
-  space and thin lines separate things; there are no filled boxes within it.
+- **Content lies on the page.** Headings, tabs, filters, facts, lists and charts have
+  no box: space separates them, and a `.section` has a thin line above its heading.
+  Only a table, and a card that is pressed as a whole (a race day, a race, a track),
+  has a surface of its own. Menus, the search and tips float above the page.
 - **Three steps of cobalt.** `--accent-soft` can be pressed (buttons, race
   numbers), `--accent-mid` is under the pointer and solid `--accent` is chosen. A
   name or link rests without a fill and takes the first step under the pointer. A
@@ -638,7 +640,7 @@ vuodet**, with a map, totals per track and year, and playback of a horse's start
 - **No text that the reader can do without.** A heading, a number and its label are
   enough. Method notes go to a tip on the heading they explain, and a line appears
   in the page only when something is missing or has gone wrong.
-- **Fill the width before the height.** From about 1200px related panels stand side
+- **Fill the width before the height.** From about 1200px related sections stand side
   by side, tabs and filters share one row (`.toolbar`), and lists use two or three
   columns.
 - **Explain on demand.** `data-tip` on any element shows a tooltip that follows
@@ -648,11 +650,12 @@ vuodet**, with a map, totals per track and year, and playback of a horse's start
 - **Sources stay on the profile.** A photo's origin, the update time and the
   limits of the data are on the page of that horse, person or track, closed by
   default. A photo's creator and licence stay visible there.
-- **An opened row is a cobalt band**, and its details lie below it as white panels on
-  the page's grey, across the whole width: a summary beside the latest starts, and for a runner the driver and trainer beside
-  or below them. It leaves out totals that its row already shows.
+- **An opened row is a cobalt band**, and its details lie below it on the page's own
+  colour, across the whole width and without boxes: a summary beside the latest
+  starts, and for a runner the driver and trainer beside or below them. It leaves out totals that its row already shows.
 - **One forecast column.** The leading model's percentage is the cell's main number
-  and the newest CatBoost is the small one below it. The column sorts by the former.
+  and the newest CatBoost is the small one below it. The heading's tip names both.
+  The column sorts by the former.
 
 Career figures count competitive starts in the archive. A horse without any that
 has run pony races shows those instead; people's figures and the leaderboards

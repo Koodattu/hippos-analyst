@@ -44,7 +44,7 @@ function yearChart(data) {
   const max = Math.max(1,...data.years.map(y=>y.races));
   const note = y => Number(y.year) < data.complete_from ? t.partialYear : y.year === data.running_year ? t.runningYear : '';
   const used = TYPES.filter(key => data.years.some(y => y.types[key]));
-  return `<section class="panel chart-panel year-panel"><h2>${e(t.annualRaces)}</h2>${legend(used,t.raceTypes)}
+  return `<section class="section chart-panel year-panel"><h2>${e(t.annualRaces)}</h2>${legend(used,t.raceTypes)}
     <div class="year-columns" role="group" aria-label="${e(t.annualRaces)}">${data.years.map(y => {
       const tip = [`${y.year}: ${t.raceCount(count(y.races))}`, ...used.filter(key=>y.types[key]).map(key=>`${t.raceTypes[key]} ${count(y.types[key])}`),note(y)].filter(Boolean).join('\n');
       const chosen = y.year === data.year;
@@ -67,21 +67,21 @@ function donut(title, groups, order, labels) {
     offset += length;
     return slice;
   }).join('');
-  return `<section class="panel chart-panel donut-panel"><h2>${e(title)}</h2><div class="donut-row">
+  return `<section class="section chart-panel donut-panel"><h2>${e(title)}</h2><div class="donut-row">
     <svg class="donut" viewBox="0 0 100 100" aria-hidden="true"><g transform="rotate(-90 50 50)">${slices}</g></svg>
     <ul class="legend values">${parts.map(([key,n])=>`<li><i class="swatch series-${key}"></i><span>${e(labels[key])}</span><b>${e(share(n,total))}</b><small>${e(count(n))}</small></li>`).join('')}</ul></div></section>`;
 }
 
 function bars(title, rows, total, note = '') {
   const max = Math.max(1,...rows.map(([,n])=>n));
-  return `<section class="panel chart-panel"><h2>${e(title)}</h2><ul class="bar-list">${rows.map(([label,n])=>`<li><span>${e(label)}</span><i class="bar" ${size(n/max)}></i><b>${e(share(n,total))}</b></li>`).join('')}</ul>${note ? `<p>${e(note)}</p>` : ''}</section>`;
+  return `<section class="section chart-panel"><h2>${e(title)}</h2><ul class="bar-list">${rows.map(([label,n])=>`<li><span>${e(label)}</span><i class="bar" ${size(n/max)}></i><b>${e(share(n,total))}</b></li>`).join('')}</ul>${note ? `<p>${e(note)}</p>` : ''}</section>`;
 }
 
 function monthColumns(data) {
   const max = Math.max(1,...data.months);
   const name = (index,width) => new Intl.DateTimeFormat('fi-FI',{month:width,timeZone:'UTC'}).format(Date.UTC(2024,index,1));
   const total = data.months.reduce((a,b)=>a+b,0);
-  return `<section class="panel chart-panel"><h2>${e(t.byMonth)}</h2><ol class="month-columns">${data.months.map((n,i)=>`<li tabindex="0" aria-label="${e(`${name(i,'long')}: ${count(n)}`)}" data-tip="${e(`${name(i,'long')}: ${t.raceCount(count(n))} (${share(n,total)})`)}"><i class="column" ${size(n/max)}></i><span aria-hidden="true">${e(name(i,'narrow'))}</span></li>`).join('')}</ol></section>`;
+  return `<section class="section chart-panel"><h2>${e(t.byMonth)}</h2><ol class="month-columns">${data.months.map((n,i)=>`<li tabindex="0" aria-label="${e(`${name(i,'long')}: ${count(n)}`)}" data-tip="${e(`${name(i,'long')}: ${t.raceCount(count(n))} (${share(n,total)})`)}"><i class="column" ${size(n/max)}></i><span aria-hidden="true">${e(name(i,'narrow'))}</span></li>`).join('')}</ol></section>`;
 }
 
 export function paceText(seconds) {
@@ -106,7 +106,7 @@ function paceLine(rows, breed) {
 function pace(data) {
   const complete = data.pace.filter(row=>Number(row.year)>=data.complete_from);
   const charts = ['warm','cold'].map(breed=>paceLine(complete,breed)).join('');
-  return charts ? `<section class="panel chart-panel pace-panel"><h2>${e(t.paceTitle)}</h2><p>${e(t.paceHint)}</p><div class="pace-charts">${charts}</div></section>` : '';
+  return charts ? `<section class="section chart-panel pace-panel"><h2>${e(t.paceTitle)}</h2><p>${e(t.paceHint)}</p><div class="pace-charts">${charts}</div></section>` : '';
 }
 
 function trackRanking(tracks, value, detail, limit = 10) {
@@ -130,7 +130,7 @@ export function insightsPage(data) {
     ${yearChart(data)}
       ${donut(t.raceTypesTitle,data.types,TYPES,t.raceTypes)}
       ${donut(t.breedsTitle,data.breeds,BREEDS,t.breedGroups)}
-    <section class="panel map-panel"><div>${bubbleMap(tracks,{value:track=>track.races,label:t.whereRaced,href:trackHref,
+    <section class="section map-panel"><div>${bubbleMap(tracks,{value:track=>track.races,label:t.whereRaced,href:trackHref,
       tip:track=>`${track.city || track.name}: ${t.raceCount(count(track.races))}, ${t.dayCount(count(track.meetings))}`})}</div>
       <div><h2>${e(t.whereRaced)}</h2>${trackRanking(tracks,track=>track.races,track=>t.dayCount(count(track.meetings)))}</div></section>
       ${monthColumns(data)}
@@ -158,10 +158,10 @@ export function journeySection(data, role) {
   const starts = data.route.filter(start => plotted(data.tracks.find(track=>track.code===start.track)));
   const max = Math.max(...data.years.map(y=>y.starts));
   const tip = track => `${track.city || track.name}: ${t.startCount(count(track.starts))}, ${t.winCount(count(track.wins))}`;
-  return `<section class="journey"><div class="panel map-panel"><div>${role === 'horse' && starts.length > 1 ? player(starts) : ''}
+  return `<section class="journey"><div class="section map-panel"><div>${role === 'horse' && starts.length > 1 ? player(starts) : ''}
       ${bubbleMap(data.tracks,{value:track=>track.starts,label:t.racedAt,href:trackHref,tip,named:12,overlay:role === 'horse' ? routeOverlay() : ''})}</div>
       <div><h2>${e(t.racedAt)}</h2>${trackRanking(data.tracks,track=>track.starts,track=>t.winCount(count(track.wins)),12)}</div></div>
-    <section class="panel"><h2>${e(t.yearByYear)}</h2><div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.yearByYear)}"><table class="plain-table years-table"><thead><tr>${[t.statsYear,t.analyticsMetrics.starts,t.analyticsMetrics.wins,t.analyticsMetrics.rate,t.analyticsMetrics.podiums,t.analyticsMetrics.money].map((label,i)=>`<th scope="col"${i?' class="numeric"':''}>${e(label)}</th>`).join('')}</tr></thead>
+    <section class="section"><h2>${e(t.yearByYear)}</h2><div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.yearByYear)}"><table class="plain-table years-table"><thead><tr>${[t.statsYear,t.analyticsMetrics.starts,t.analyticsMetrics.wins,t.analyticsMetrics.rate,t.analyticsMetrics.podiums,t.analyticsMetrics.money].map((label,i)=>`<th scope="col"${i?' class="numeric"':''}>${e(label)}</th>`).join('')}</tr></thead>
       <tbody>${[...data.years].reverse().map(y=>`<tr><th scope="row">${e(y.year)}</th><td class="numeric with-bar"><i class="bar" ${size(y.starts/max)}></i>${e(count(y.starts))}</td><td class="numeric">${e(count(y.wins))}</td><td class="numeric">${e(share(y.wins,y.starts))}</td><td class="numeric">${e(count(y.podiums))}</td><td class="numeric">${e(format('money',y.money))}</td></tr>`).join('')}</tbody></table></div></section></section>`;
 }
 

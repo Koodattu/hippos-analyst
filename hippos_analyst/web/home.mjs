@@ -28,7 +28,7 @@ function raceCell(m, r, next, today, clock) {
 function meetingPanel(m, today, clock) {
   const next = nextRace(m, today, clock);
   const races = byStartTime(m.races);
-  return `<article class="panel meeting-panel"><header>${avatar('track',m.track,venue(m),'medium')}
+  return `<article class="meeting-panel"><header>${avatar('track',m.track,venue(m),'medium')}
       <div><h2>${raceLink(m, next, e(venue(m)))}</h2><p>${e([dayName(m.date,today), m.start_time && t.at(m.start_time.slice(0,5)), m.name].filter(Boolean).join(' · '))}</p></div>
       ${m.canceled ? badge(t.canceled,'warning') : raceLink(m, next, e(t.openRaces), 'button')}</header>
     ${races.length ? `<ol class="race-strip">${races.map(r => raceCell(m,r,r.number === next,today,clock)).join('')}</ol>` : `<p class="muted">${e(t.noRaces)}</p>`}
@@ -38,7 +38,7 @@ function meetingPanel(m, today, clock) {
 const dayAndTime = (day, time) => `<time datetime="${e(day)}"><b>${e(dateText(day,{weekday:'short',year:undefined}))}</b>${time ? `<span>${e(time)}</span>` : ''}</time>`;
 
 function comingUp(meetings) {
-  return `<section class="panel"><div class="section-heading"><h2>${e(t.comingUp)}</h2>${link('calendar',{},e(t.calendar),'text-link')}</div><ul class="row-list">${meetings.map(m => `<li>${raceLink(m, '', `
+  return `<section class="section"><div class="section-heading"><h2>${e(t.comingUp)}</h2>${link('calendar',{},e(t.calendar),'text-link')}</div><ul class="row-list">${meetings.map(m => `<li>${raceLink(m, '', `
     ${dayAndTime(m.date,m.start_time?.slice(0,5))}${avatar('track',m.track,venue(m),'small')}
     <span><b>${e(venue(m))}</b>${m.name ? `<small>${e(m.name)}</small>` : ''}</span>
     ${m.canceled ? badge(t.canceled,'warning') : m.race_count ? `<small>${e(t.raceCount(m.race_count))}</small>` : ''}`, '', m.name)}</li>`).join('')}</ul></section>`;
@@ -50,7 +50,7 @@ function followedNext(profiles) {
     if (!s.canceled && !s.data.absent) starts.set([s.date,s.track,s.race_number,s.program_number].join('/'), s);
   const next = [...starts.values()].sort((a,b)=>a.date.localeCompare(b.date) || (a.time || '99').localeCompare(b.time || '99')).slice(0,6);
   if (!next.length) return '';
-  return `<section class="panel"><div class="section-heading"><h2>${e(t.followedNext)}</h2>${link('saved',{},e(t.saved),'text-link')}</div><ul class="row-list">${next.map(s => `<li>${raceLink(s, s.race_number, `
+  return `<section class="section"><div class="section-heading"><h2>${e(t.followedNext)}</h2>${link('saved',{},e(t.saved),'text-link')}</div><ul class="row-list">${next.map(s => `<li>${raceLink(s, s.race_number, `
     ${dayAndTime(s.date,s.time)}${avatar('horse',s.horse_id,s.data.horseName,'small')}
     <span><b>${e(s.data.horseName)}</b><small>${e([s.venue, t.race(s.race_number), s.data.driverName].filter(Boolean).join(' · '))}</small></span>`)}</li>`).join('')}</ul></section>`;
 }
@@ -70,7 +70,7 @@ function winners(meeting) {
 function leaders(boards, year) {
   const titles = {horse:t.horses, driver:t.drivers, trainer:t.trainers};
   if (!Object.values(boards).some(rows => rows.length)) return '';
-  return `<section class="panel home-leaders"><h2>${e(t.yearLeaders(year))}</h2>
+  return `<section class="section home-leaders"><h2>${e(t.yearLeaders(year))}</h2>
     <div class="leader-columns">${Object.entries(titles).map(([role,title]) => `<div><div class="section-heading"><h3>${e(title)}</h3>${link('analytics',{role,metric:'wins',period:'year'},e(t.allLeaders),'text-link')}</div><ol>${boards[role].slice(0,3).map(r => `<li>
       ${entity(role,r.id,r.name,{returnTo:home})}<strong data-tip="${e(`${t.winCount(format('count',r.wins))}, ${t.startCount(format('count',r.starts))}`)}">${e(format('count',r.wins))}</strong></li>`).join('')}</ol></div>`).join('')}</div></section>`;
 }
@@ -84,6 +84,6 @@ export function homePage(data, {today, clock, followed}) {
   return `<div class="home"><div class="home-main"><section class="home-today"><div class="page-heading"><h1 tabindex="-1">${e(heading)}</h1><p>${e(dateText(today,{weekday:'long'}))}</p></div>
       ${first.length ? first.map(m=>meetingPanel(m,today,clock)).join('')
         : empty(t.noNextRaces,'',link('calendar',{range:'all'},e(t.archive),'button'))}</section>
-    ${results.length ? `<section class="panel home-winners"><h2>${e(t.latestWinners)}</h2><div>${results.map(winners).join('')}</div></section>` : ''}</div>
+    ${results.length ? `<section class="section home-winners"><h2>${e(t.latestWinners)}</h2><div>${results.map(winners).join('')}</div></section>` : ''}</div>
     <div class="home-side">${followed ? followedNext(followed) : ''}${rest.length ? comingUp(rest) : ''}${leaders(data.leaders,today.slice(0,4))}</div></div>`;
 }
