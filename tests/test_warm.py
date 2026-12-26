@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import datetime
 from unittest.mock import patch
 
-from hippos_analyst import insights, packing, warm
+from hippos_analyst import browse, insights, packing, warm
 from hippos_analyst.server import Archive, endpoint
 import test_server
 from test_server import DAY, HORSE
@@ -59,7 +59,10 @@ class WarmTests(unittest.TestCase):
                 name = path.removeprefix('/api/')
                 self.assertEqual(self.read(shared, name, **params), self.read(live, name, **params))
         with patch.object(insights, 'race_details', side_effect=AssertionError('scanned')), \
-                patch.object(insights, 'horse_totals', side_effect=AssertionError('scanned')):
+                patch.object(insights, 'horse_totals', side_effect=AssertionError('scanned')), \
+                patch.object(browse, 'compact_recent_ids', side_effect=AssertionError('scanned')), \
+                patch.object(browse, 'visible', side_effect=AssertionError('scanned')):
+            self.read(shared, 'directory/people', sort='entries', dir='desc')
             self.read(shared, 'insights')
             self.read(shared, 'insights', year=DAY[:4])
 

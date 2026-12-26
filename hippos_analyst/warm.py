@@ -24,6 +24,8 @@ def pages(today):
     yield '/api/directory/horses', {'sort': 'next_date', 'dir': 'asc'}
     yield '/api/directory/people', {'sort': 'entries', 'dir': 'desc'}
     yield '/api/directory/people', {'q': 'a', 'role': 'driver'}
+    for role in ('driver', 'trainer'):
+        yield '/api/directory/people', {'role': role, 'sort': 'entries', 'dir': 'desc'}
     for role in ('horse', 'driver', 'trainer'):
         for period in ('year', 'all'):
             yield '/api/analytics', {'role': role, 'period': period}

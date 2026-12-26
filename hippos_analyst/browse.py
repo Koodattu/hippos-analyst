@@ -40,23 +40,28 @@ def options(params):
     return offset, query, today
 
 
-def compact_recent_ids(db, role, identity, today, membership):
+def compact_recent_ids(db, role, identities, today, membership):
+    """The latest five entries of each subject."""
     # Busy subjects have thousands of entries but usually five within a few days.
-    # Bound the date scan for inactive profiles, then fall back to the actor index.
+    # Read those days once for all of them, then use the actor index for the rest.
     order = """ORDER BY f.date DESC,r.planned_time DESC,f.track DESC,
-               CAST(f.race_number AS INTEGER) DESC,CAST(u.program AS INTEGER) DESC LIMIT 5"""
+               CAST(f.race_number AS INTEGER) DESC,CAST(u.program AS INTEGER) DESC"""
     races = "CROSS JOIN race_rows r ON (r.date,r.track,r.number)=(f.date,f.track,f.race_number)"
-    if role != 'horse' and db.execute("""SELECT 1 FROM directory_activity
-            WHERE role=? AND id=? AND entries>500""", (role,identity)).fetchone():
-        ids = db.execute(f"""SELECT u.id FROM fields f CROSS JOIN runners u {races}
-            WHERE f.date>=date(?,'-14 days') AND f.date<? AND u.field=f.id AND {membership}
-            AND u.{role} IN (SELECT id FROM actors WHERE identity=?) {order}""",
-            (today,today,identity)).fetchall()
-        if len(ids) == 5:
-            return ids
-    return db.execute(f"""SELECT u.id FROM actors a JOIN runners u ON u.{role}=a.id
-        JOIN fields f ON f.id=u.field {races}
-        WHERE a.identity=? AND f.date<? AND {membership} {order}""", (identity,today))
+    found = {identity: [] for identity in identities}
+    busy = role != 'horse' and [row[0] for row in db.execute("""SELECT id FROM directory_activity
+        WHERE role=? AND entries>500 AND id IN (SELECT value FROM json_each(?))""", (role,json.dumps(list(identities))))]
+    if busy:
+        owners = dict(db.execute('SELECT id,identity FROM actors WHERE identity IN (SELECT value FROM json_each(?))',
+                                 (json.dumps(busy),)))
+        for actor, entry in db.execute(f"""SELECT u.{role},u.id FROM fields f CROSS JOIN runners u {races}
+                WHERE f.date>=date(?,'-14 days') AND f.date<? AND u.field=f.id AND {membership}
+                AND u.{role} IN (SELECT value FROM json_each(?)) {order}""", (today,today,json.dumps(list(owners)))):
+            if len(found[owners[actor]]) < 5:
+                found[owners[actor]].append(entry)
+    for identity, ids in found.items():
+        yield from ids if len(ids) == 5 else (row[0] for row in db.execute(f"""SELECT u.id FROM actors a
+            JOIN runners u ON u.{role}=a.id JOIN fields f ON f.id=u.field {races}
+            WHERE a.identity=? AND f.date<? AND {membership} {order} LIMIT 5""", (identity,today)))
 
 
 def followed_rows(db, cursor, names, compact):
@@ -133,8 +138,7 @@ def followed_activity(archive, params, today):
         args.append(json.dumps(list(identities)))
         if compact:
             filters.append(f"u.{role} IN (SELECT id FROM actors WHERE identity IN (SELECT value FROM json_each(?)))")
-            for identity in identities:
-                recent.update(row[0] for row in compact_recent_ids(db, role, identity, today, membership))
+            recent.update(compact_recent_ids(db, role, identities, today, membership))
             continue
         filters.append(f"{packing.identity(db, role, 'v.')} IN (SELECT value FROM json_each(?))")
         column = packing.identity(db, role, 'e.')
@@ -418,17 +422,20 @@ def with_starts(archive, kind, rows, combined, today):
             return 'person' if combined else row['role'], row['id']
         return None
 
+    token = archive.version(), archive.db.total_changes, today
+    cached = archive.browse_cache.get('starts') if archive.browse_cache is not None else None
+    starts = cached[1] if cached and cached[0] == token else {}
     wanted = {}
-    for role, identity in filter(None, map(subject, rows)):
-        wanted.setdefault(role, []).append(identity)
-    profiles = {(p['role'], p['id']): p for p in followed_activity(archive, wanted, today)}
-    shown = []
-    for row in rows:
-        profile = profiles.get(subject(row), {'upcoming': [], 'recent': []})
+    for key in filter(None, map(subject, rows)):
+        if key not in starts:
+            wanted.setdefault(key[0], []).append(key[1])
+    for profile in followed_activity(archive, wanted, today):
         following = next((s for s in profile['upcoming'] if not s['canceled'] and not s['data'].get('absent')), None)
-        shown.append({**row, 'next': brief(following) if following else None,
-                      'recent': [brief(s) for s in profile['recent']]})
-    return shown
+        starts[profile['role'], profile['id']] = {'next': brief(following) if following else None,
+                                                  'recent': [brief(s) for s in profile['recent']]}
+    if archive.browse_cache is not None:
+        archive.browse_cache['starts'] = token, starts
+    return [{**row, **starts.get(subject(row), {'next': None, 'recent': []})} for row in rows]
 
 
 def brief(start):
