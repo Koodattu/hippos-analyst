@@ -399,7 +399,7 @@ function raceTable({race, entries, form, toto, prediction, meeting}) {
       ${results ? `<td class="finish">${placeChip(r)}</td>` : ''}<td class="bib"><span class="cloth">${e(r.programNumber)}</span></td>
       <td class="runner-name"><div class="identity">${entity('horse',r.horseId,r.horseName,{returnTo,size:'',detail:e([raceRecord(r),equipment].filter(Boolean).join(' · '))})}
         ${r.absent&&!results ? badge(t.absent,'warning') : ''}</div></td>
-      <td class="driver">${runnerPeople(r,returnTo)}</td>
+      <td class="driver"><div class="runner-people">${runnerPeople(r,returnTo)}</div></td>
       ${showDistance ? `<td class="numeric distance" data-label="${e(t.distance)}">${e(r.distance ? r.distance+' m' : t.unknown)}</td>` : ''}
       ${results ? `<td class="numeric pace" data-label="${e(t.kmTime)}">${e(kilometerTime(r,t.unknown))}</td><td class="numeric prize" data-label="${e(t.prize)}">${e(prizeText(r))}</td>`
         : `<td class="form-cell">${formChips(form[r.horseId] || [],{dates:formDate})}</td>`}
