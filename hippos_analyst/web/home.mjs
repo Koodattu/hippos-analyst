@@ -83,11 +83,11 @@ export function homePage(data, {today, clock, followed}) {
   const rest = data.meetings.slice(first.length);
   const heading = !first.length ? t.home : first[0].date === today ? t.todayRaces : t.nextRaces;
   // Today's winners already stand on their races.
-  const results = data.results.filter(r => !first.some(m => m.date === r.date && m.track === r.track)).slice(0,2);
+  const results = data.results.filter(r => !first.some(m => m.date === r.date && m.track === r.track)).slice(0,3);
   return `<div class="home"><section class="home-today"><div class="page-heading"><h1 tabindex="-1">${e(heading)}</h1><p>${e(dateText(today,{weekday:'long'}))}</p></div>
       ${first.length ? first.map(m=>meetingPanel(m,today,clock)).join('')
         : empty(t.noNextRaces,'',link('calendar',{range:'all'},e(t.archive),'button'))}</section>
     <div class="home-next">${followed ? followedNext(followed) : ''}${rest.length ? comingUp(rest) : ''}</div>
-    ${results.length ? `<section class="home-winners"><h2>${e(t.latestWinners)}</h2>${results.map(winners).join('')}</section>` : ''}
+    ${results.length ? `<section class="home-winners"><h2>${e(t.latestWinners)}</h2><div>${results.map(winners).join('')}</div></section>` : ''}
     ${leaders(data.leaders,today.slice(0,4))}</div>`;
 }

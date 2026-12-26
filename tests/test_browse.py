@@ -203,6 +203,21 @@ class BrowseTests(unittest.TestCase):
         self.assertEqual(horses['total'],35)
         self.assertEqual(horses['rows'][0]['id'],'35')
 
+    def test_related_horses_count_shared_starts_and_wins(self):
+        one = dict(self.runner, driverId='7', driverName='A Korpi', placing='1')
+        self.save('runners', [one, dict(one, horseId='22', horseName='Toinen', programNumber='2', placing='4')])
+        self.save('runners', [dict(one, startNumber='10', placing='2')], number='10')
+        tomorrow = '2026-10-24'
+        self.save('calendar', [dict(self.meeting, date=tomorrow)], day=tomorrow)
+        self.save('races', [dict(self.races[0], date=tomorrow)], day=tomorrow)
+        self.save('runners', [dict(one, date=tomorrow, placing=None)], day=tomorrow)
+        data = self.read('activity', role='driver', id='7', period='horses', sort='entries', dir='desc')
+        self.assertEqual(data['total'], 2)
+        self.assertEqual([[row[key] for key in ('id','entries','wins','last_date','next_date')] for row in data['rows']],
+                         [[self.runner['horseId'],3,1,DAY,tomorrow], ['22',1,0,DAY,None]])
+        found = self.read('activity', role='driver', id='7', period='horses', q='toin')
+        self.assertEqual([row['name'] for row in found['rows']], ['Toinen'])
+
     def test_legacy_activity_totals_backfill_preserves_results_and_names(self):
         from hippos_analyst import directory_index
         self.save('runners', [dict(self.runner,driverId='7',driverName=' J Korpi '),
@@ -286,6 +301,9 @@ class BrowseTests(unittest.TestCase):
             self.db.execute('INSERT INTO horse_parties VALUES(?,?,?,?)',(str(n),'owner','Omistaja','a'*64))
             if n>1:
                 self.db.execute('INSERT INTO horse_parents VALUES(?,?,?,?)',(str(n),'sire','1','Hevonen 01'))
+        # An opened row can be the first request of a connection.
+        opened=self.read('preview',kind='owner',id='a'*64)
+        self.assertEqual([h['id'] for h in opened['horses']],['1','2','3','4','5'])
         party=self.read('party',role='owner',id='a'*64,sort='name',dir='desc')
         self.assertEqual(party['horses'][0]['id'],'35')
         party=self.read('party',role='owner',id='a'*64,sort='observed',dir='asc',offset=30)

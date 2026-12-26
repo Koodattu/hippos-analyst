@@ -19,8 +19,8 @@ export function photoFigure(photo, name, compact = false) {
   if (!source || (!hippos && !licence)) return compact ? '' : `<div class="photo-placeholder">${e(t.noPhoto)}</div>`;
   return `<figure class="profile-photo${compact ? ' compact-photo' : ''}">
     <div class="photo-frame"><img src="${e(photo.url)}" alt="${e(t.photoOf(name))}" width="${Number(photo.width)||640}" height="${Number(photo.height)||480}" decoding="async" ${compact ? 'loading="lazy"' : ''}><span class="photo-error" hidden>${e(t.photoUnavailable)}</span></div>
-    ${compact ? '' : `<figcaption>${hippos ? '' : `${e(t.photoCredit(photo.author))} · <a href="${e(licence)}" target="_blank" rel="noreferrer">${e(photo.license)}</a>`}
-      <details><summary>${e(t.photoDetails)}</summary><a href="${e(source)}" target="_blank" rel="noreferrer">${e(photo.title || t.photoHippos)}</a>${hippos ? `<p>${e(t.photoHippos)}. ${e(t.photoHipposRights)}</p>` : ''}${photo.attribution ? `<p>${e(photo.attribution)}</p>` : ''}${photo.credit ? `<p>${e(photo.credit)}</p>` : ''}${photo.description ? `<p>${e(photo.description)}</p>` : ''}${photo.thumbnail ? `<p>${e(t.photoThumbnail)}</p>` : ''}</details>
+    ${compact ? '' : hippos ? `<figcaption><a href="${e(source)}" target="_blank" rel="noreferrer" data-tip="${e(t.photoHipposRights)}">${e(t.photoHippos)}</a></figcaption>` : `<figcaption>${e(t.photoCredit(photo.author))} · <a href="${e(licence)}" target="_blank" rel="noreferrer">${e(photo.license)}</a>
+      <details><summary>${e(t.photoDetails)}</summary><a href="${e(source)}" target="_blank" rel="noreferrer">${e(photo.title || t.photoDetails)}</a>${photo.attribution ? `<p>${e(photo.attribution)}</p>` : ''}${photo.credit ? `<p>${e(photo.credit)}</p>` : ''}${photo.description ? `<p>${e(photo.description)}</p>` : ''}${photo.thumbnail ? `<p>${e(t.photoThumbnail)}</p>` : ''}</details>
     </figcaption>`}</figure>`;
 }
 

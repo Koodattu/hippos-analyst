@@ -2,7 +2,7 @@ import { loadSaved, toggleSaved, loadPeople, togglePerson, samePerson, followedQ
 import { trackMap } from './track-map.mjs';
 import { coverageReport, predictionReport, study, liveComparison } from './reports.mjs';
 import { photoFigure, handlePhotoError, avatar, rememberFaces, trackTitle } from './photos.mjs';
-import { icon, link, dateText, badge, empty, entity, format, formChips, placeChip, raceEntity, raceMeta, roleText, forecastNotice } from './ui.mjs';
+import { icon, link, dateText, badge, empty, entity, format, formChips, placeChip, raceEntity, raceMeta, roleText, forecastChanges } from './ui.mjs';
 import { homePage } from './home.mjs';
 import { analyticsTabs, applySizes, bindJourney, insightsPage, journeySection } from './insights.mjs';
 import { searchDialog, bindSearch } from './search.mjs';
@@ -99,15 +99,13 @@ function header(title, description = '', eyebrow = '', extra = '') {
 }
 
 // Where the numbers come from, once at the foot of a profile.
-function pageSource(text, fetched) {
-  return `<footer class="page-source">${freshness(fetched)}${source()}<details><summary>${e(t.aboutData)}</summary><p>${e(text)}</p></details></footer>`;
-}
+const pageSource = fetched => `<footer class="page-source">${freshness(fetched)}${source()}</footer>`;
 
-function profileHead(picture, title, detail, career, actions = '') {
+function profileHead(picture, title, detail, career, actions = '', facts = '') {
   const known = career?.starts;
-  const facts = known ? ['starts','wins','rate','podiums','money'].map(key=>[key,format(['rate','money'].includes(key)?key:'count',career[key])]) : [];
+  const stats = known ? ['starts','wins','rate','podiums','money'].map(key=>[key,format(['rate','money'].includes(key)?key:'count',career[key])]) : [];
   return `<header class="profile-head">${picture}<div class="profile-title"><h1 tabindex="-1">${e(title)}</h1><p>${detail}</p></div>
-    ${facts.length ? careerStats(facts) : ''}${actions ? `<div class="profile-actions">${actions}</div>` : ''}</header><div id="save-feedback" role="status"></div>`;
+    ${stats.length ? careerStats(stats) : ''}${facts}${actions ? `<div class="profile-actions">${actions}</div>` : ''}</header><div id="save-feedback" role="status"></div>`;
 }
 
 const careerStats = facts => `<dl class="career">${facts.map(([key,value])=>`<div data-tip="${e(t.columnTips[key] || '')}"><dt>${e(t.analyticsMetrics[key])}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>`;
@@ -146,9 +144,9 @@ async function calendarView(params) {
   const sorting = params.sort ? {sort:params.sort,dir:params.dir||'asc'} : {order:raceOrder(params)};
   const changeWeek = delta => ({ ...sorting, from: addDays(range.from, delta), to: addDays(range.to, delta), track: params.track || '' });
   return `${originBack(params.returnTo)}<h1 class="sr-only" tabindex="-1">${e(t.calendar)}</h1>
-<div class="calendar-workspace"><section class="meeting-browser" aria-label="${e(t.selectMeeting)}"><div class="meeting-controls"><div class="meeting-browser-heading"><h2>${e(t.meetingHeading)}</h2><span class="meeting-range">${e(dateText(range.from,{year:undefined}))}–${e(dateText(range.to,{year:undefined}))}</span><div><button type="button" class="filter-toggle" aria-expanded="false" aria-controls="calendar-filter">${e(t.filters)}</button>${link('calendar', changeWeek(-7), icon('back') + `<span class="sr-only">${e(t.earlier)}</span>`, 'week-arrow')}${link('calendar', changeWeek(7), icon('arrow') + `<span class="sr-only">${e(t.later)}</span>`, 'week-arrow')}</div></div>
+<div class="calendar-workspace"><section class="meeting-browser" aria-label="${e(t.selectMeeting)}"><div class="meeting-controls"><div class="meeting-browser-heading"><h2>${e(t.meetingHeading)}</h2><span class="meeting-range">${e(dateText(range.from,{year:undefined}))}–${e(dateText(range.to,{year:undefined}))}</span><div><button type="button" class="filter-toggle" aria-expanded="false" aria-controls="calendar-filter">${e(t.filters)}</button>${link('calendar', changeWeek(-7), icon('back') + `<span class="sr-only">${e(t.earlier)}</span>`, 'button week-arrow')}${link('calendar', changeWeek(7), icon('arrow') + `<span class="sr-only">${e(t.later)}</span>`, 'button week-arrow')}</div></div>
 
-    <form id="calendar-filter" class="filters sidebar-filters"><div class="segmented">${link('calendar', { ...sorting, track: params.track || '' }, e(t.near), params.range !== 'all' && !params.from ? 'selected' : '')}${link('calendar', { ...sorting, from: addDays(today, -6), to: today, track: params.track || '' }, e(t.lastWeekShort))}${link('calendar', { ...sorting, range: 'all', track: params.track || '' }, e(t.archiveShort), params.range === 'all' ? 'selected' : '')}</div>
+    <form id="calendar-filter" class="filters sidebar-filters"><div class="tabs">${link('calendar', { ...sorting, track: params.track || '' }, e(t.near), params.range !== 'all' && !params.from ? 'selected' : '')}${link('calendar', { ...sorting, from: addDays(today, -6), to: today, track: params.track || '' }, e(t.lastWeekShort))}${link('calendar', { ...sorting, range: 'all', track: params.track || '' }, e(t.archiveShort), params.range === 'all' ? 'selected' : '')}</div>
     <label class="track-filter"><span class="sr-only">${e(t.track)}</span><select name="track"><option value="">${e(t.allTracks)}</option>${Object.entries(overview.tracks).map(([code, label]) => `<option value="${e(code)}" ${code === params.track ? 'selected' : ''}>${e(label)}</option>`).join('')}</select></label>
     <details class="custom-dates"><summary>${e(t.customDates)}</summary><div class="date-fields"><label>${e(t.from)}<input name="from" type="date" value="${e(range.from)}" required></label><label>${e(t.to)}<input name="to" type="date" value="${e(range.to)}" required></label><button type="submit" class="button primary">${e(t.apply)}</button></div></details></form></div>
     ${pages}<div class="meeting-list">${data.meetings.map(m => {
@@ -165,43 +163,41 @@ async function predictionResultsView(params) {
   if(params.version) filters.version=params.version;
   const data = await api('predictions/results',{...filters,...scope,offset:params.offset || '0'});
   const replay = data.simulation && params.study && !params.mode;
-  const intro = header(t.predictionResults) + (data.simulation ? `<nav class="study-nav report-tabs" aria-label="${e(t.predictionMode)}">
+  const nav = data.simulation ? `<nav class="tabs" aria-label="${e(t.predictionMode)}">
     ${link('predictions',{mode:'forecast'},e(t.forecastMode),!replay&&filters.mode==='forecast'?'selected':'')}
     ${link('predictions',{study:'year'},e(t.studyNav),replay?'selected':'')}
     ${link('predictions',{mode:'backtest'},e(t.oldTest),!replay&&filters.mode==='backtest'?'selected':'')}
-  </nav>` : '');
-  if (replay) return intro+study(data,params.study,overview.tracks,dateText);
+  </nav>` : '';
+  if (replay) return `${header(t.predictionResults)}<div class="toolbar">${nav}</div>${study(data,params.study,overview.tracks,dateText)}`;
   filters.from = data.from;
   filters.to = data.to;
   const summary = data.summary;
   const probability = value => value == null ? t.unknown : percent(value);
   const decimal = oddsText;
   const horse = (runner, detail = '') => entity('horse',runner.id,runner.name,{detail});
-  return `${intro}
-    ${data.versions?.length ? `<nav class="study-nav versions" aria-label="${e(t.modelRecords)}">${data.versions.filter(v=>filters.mode==='forecast'||v.version!==4).map(v=>
-      link('predictions',{mode:filters.mode,version:v.id},e(t.versionLabel(v.version,dateText(v.train.end),format('count',v.train.races))),v.id===data.model_id?'selected':'')).join('')}</nav>` : ''}
-    <form id="prediction-filter" class="filters"><label>${e(t.from)}<input name="from" type="date" value="${e(filters.from)}" required></label><label>${e(t.to)}<input name="to" type="date" value="${e(filters.to)}" required></label><label>${e(t.predictionMode)}<select name="mode"><option value="backtest" ${filters.mode==='backtest'?'selected':''}>${e(t.predictionBacktest)}</option><option value="forecast" ${filters.mode==='forecast'?'selected':''}>${e(t.forecastMode)}</option></select></label><button class="button primary">${e(t.apply)}</button></form>
-    ${data.paired ? liveComparison(data.paired)+'<h2 class="results-heading">'+e(t.catDetails(data.versions?.find(v=>v.id===data.model_id)?.version))+'</h2>' : ''}
-    <p class="prediction-note">${e(filters.mode==='backtest'?t.predictionRetrospective:t.predictionProspective)} ${data.fit_cutoff?e(t.predictionCutoff(dateText(data.fit_cutoff))):''}</p>
+  const versions = (data.versions || []).filter(v=>filters.mode==='forecast'||v.version!==4);
+  return `${header(t.predictionResults)}<div class="toolbar">${nav}
+      <form id="prediction-filter" class="filters"><input type="hidden" name="mode" value="${e(filters.mode)}"><label>${e(t.from)}<input name="from" type="date" value="${e(filters.from)}" required></label><label>${e(t.to)}<input name="to" type="date" value="${e(filters.to)}" required></label><button class="button">${e(t.apply)}</button></form></div>
+    ${data.paired ? liveComparison(data.paired) : ''}
+    ${versions.length ? `<div class="toolbar versions"><h2>${e(t.catDetails(versions.find(v=>v.id===data.model_id)?.version))}</h2><nav class="tabs" aria-label="${e(t.modelRecords)}">${versions.map(v=>
+      link('predictions',{mode:filters.mode,version:v.id},e(`V${v.version}`),v.id===data.model_id?'selected':'',t.versionLabel(dateText(v.train.end),format('count',v.train.races)))).join('')}</nav></div>` : ''}
     ${predictionReport(data,dateText)}
-    ${data.rows.length?`<h2 class="results-heading">${e(t.predictionRows)}</h2><div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.predictionResults)}"><table class="prediction-results-table"><thead><tr>${['date','meeting','predictionPick','winProbability','modelOdds','predictionWinner','predictionOutcome','favorite'].map(staticHeader).join('')}</tr></thead><tbody>${data.rows.map(row=>`<tr><td>${e(dateText(row.date))}</td><td>${link('race',{date:row.date,track:row.track,number:row.number,sort:'prediction',dir:'desc',returnTo:returnContext(location.hash)},`${avatar('track',row.track,trackTitle(row.track),'small')}<span><b>${e(trackTitle(row.track))}</b><small>${e(t.race(row.number))}</small></span>`,'entity')}</td><td data-label="${e(t.predictionPick)}">${row.picks.map(pick=>horse(pick)).join('')}</td><td class="numeric">${e(probability(row.picks[0].probability))}</td><td class="numeric" data-label="${e(t.modelOdds)}">${e(decimal(row.picks[0].model_odds))}</td><td data-label="${e(t.predictionWinner)}">${horse(row.winner,e(`${probability(row.winner.probability)} · ${t.predictionRank(row.winner_rank)}`))}</td><td>${badge(row.hit_credit===1?t.predictionHit:row.hit_credit>0?t.predictionTie:t.predictionMiss,row.hit_credit>0?'success':'')}</td><td data-label="${e(t.favorite)}">${row.favorites.map(pick=>horse(pick)).join('') || e(t.unknown)}</td></tr>`).join('')}</tbody></table></div>${peoplePagination('predictions',filters,data,t.predictionResults)}`:empty(t.predictionNoResults,t.predictionNoResultsHint)}
-    <details class="prediction-note"><summary>${e(t.predictionMetrics)}</summary><p>${e(t.predictionMetricText(decimal(summary.log_loss),decimal(summary.brier),decimal(summary.market_log_loss),summary.market_races||0))}</p><p>${e(t.predictionOddsMeaning)}</p></details>`;
+    ${data.rows.length?`<h2 class="results-heading">${e(t.predictionRows)}</h2><div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.predictionResults)}"><table class="prediction-results-table"><thead><tr>${['date','meeting','predictionPick','winProbability','modelOdds','predictionWinner','predictionOutcome','favorite'].map(key=>staticHeader(key)).join('')}</tr></thead><tbody>${data.rows.map(row=>`<tr><td>${e(dateText(row.date))}</td><td>${link('race',{date:row.date,track:row.track,number:row.number,sort:'prediction',dir:'desc',returnTo:returnContext(location.hash)},`${avatar('track',row.track,trackTitle(row.track),'small')}<span><b>${e(trackTitle(row.track))}</b><small>${e(t.race(row.number))}</small></span>`,'entity')}</td><td data-label="${e(t.predictionPick)}">${row.picks.map(pick=>horse(pick)).join('')}</td><td class="numeric">${e(probability(row.picks[0].probability))}</td><td class="numeric" data-label="${e(t.modelOdds)}">${e(decimal(row.picks[0].model_odds))}</td><td data-label="${e(t.predictionWinner)}">${horse(row.winner,e(`${probability(row.winner.probability)} · ${t.predictionRank(row.winner_rank)}`))}</td><td>${badge(row.hit_credit===1?t.predictionHit:row.hit_credit>0?t.predictionTie:t.predictionMiss,row.hit_credit>0?'success':'')}</td><td data-label="${e(t.favorite)}">${row.favorites.map(pick=>horse(pick)).join('') || e(t.unknown)}</td></tr>`).join('')}</tbody></table></div>${peoplePagination('predictions',filters,data,t.predictionResults)}`:empty(t.predictionNoResults,t.predictionNoResultsHint)}
+    ${summary.log_loss == null ? '' : `<p class="prediction-note">${e(t.predictionMetricText(decimal(summary.log_loss),decimal(summary.brier),decimal(summary.market_log_loss),summary.market_races||0))}</p>`}`;
 }
 
 async function coverageView(params) {
   if (params.offset === undefined) {
     const data = await api('coverage',{view:'summary'});
     const period = data.years.length ? dateText(data.years.at(-1).first)+'–'+dateText(data.years[0].last) : t.noCoverage;
-    return `${header(t.coverageTitle,period,'',freshness(data.updated))}
+    return `${header(t.coverageTitle,period,'',`<div class="heading-tools">${freshness(data.updated)}${link('coverage',{offset:0},e(t.dayDetails),'button')}</div>`)}
       ${coverageReport(data,overview.tracks,dateText)}
-      ${overview.toto?.targets ? `<details class="toto-coverage"><summary>${e(t.totoTitle)} · ${e(t.earlyOdds(overview.toto.early_races))}</summary>
+      ${overview.toto?.targets ? `<section class="toto-coverage"><p>${e(t.totoTitle)} · ${e(t.earlyOdds(overview.toto.early_races))}</p>
         <p>${e(t.totoCount(overview.toto.matched, overview.toto.observations))} · ${e(t.queue(overview.toto.pending))}</p>
-        <p>${e(t.earlyOddsHint)}</p>
-        ${overview.toto.unmatched ? `<p>${e(t.totoUnmatched)}: ${overview.toto.unmatched}</p>` : ''}${freshness(overview.toto.last_fetched_at)}</details>` : ''}`;
+        ${overview.toto.unmatched ? `<p>${e(t.totoUnmatched)}: ${overview.toto.unmatched}</p>` : ''}${freshness(overview.toto.last_fetched_at)}</section>` : ''}`;
   }
   const data = await api('coverage', {offset:params.offset});
   return `${header(t.dayDetails,'','',link('coverage',{},e(t.toSummary),'button'))}
-    <details class="data-note"><summary>${e(t.aboutData)}</summary><p>${e(`${t.coverageMeaning} ${t.sourceTime}`)}</p></details>
     ${data.days.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.coverageTitle)}"><table class="coverage-table"><thead><tr>${['date','collectionState','meetingHeading','racecard','calendarUpdated'].map(staticHeader).join('')}</tr></thead><tbody>${data.days.map(day => `<tr><td>${link('calendar', {from:day.date,to:day.date}, e(dateText(day.date)))}</td><td>${e(t[coverageState(day)])}${day.status === 'failed' ? `<small>${e(t.failed)}</small>` : day.status === 'pending' && day.fetched_at !== null ? `<small>${e(t.refreshPending)}</small>` : ''}</td><td class="numeric">${day.fetched_at === null ? t.unknown : e(day.meetings)}</td><td>${day.fetched_at === null ? t.unknown : e(t.fields(day.fields, day.races))}${day.missing_lists ? `<small>${e(t.missingLists(day.missing_lists))}</small>` : ''}</td><td>${e(timestamp(day.fetched_at))}</td></tr>`).join('')}</tbody></table></div>` : empty(t.noCoverage, t.noCoverageHint)}
     <div class="pagination">${data.offset ? link('coverage', {offset:Math.max(0,data.offset-data.limit)}, e(t.previous), 'button') : '<span></span>'}<span>${e(t.page(data.total ? data.offset+1 : 0, Math.min(data.offset+data.limit,data.total),data.total))}</span>${data.offset+data.limit<data.total ? link('coverage',{offset:data.offset+data.limit},e(t.next),'button') : '<span></span>'}</div>`;
 }
@@ -211,7 +207,7 @@ async function analyticsView(params) {
   if (!['role','metric','period'].some(key=>params[key]))
     return insightsPage(await api('insights',{today:todayInFinland(),...(params.year ? {year:params.year} : {})}));
   const data = await api('analytics',{...params,today:todayInFinland()});
-  const {role,metric,period,leaders,coverage} = data;
+  const {role,metric,period,coverage} = data;
   const filters = {role,metric,period};
   const navigate = (change,label,cls='') => link('analytics',{...filters,...change},label,cls);
   const show = (key,value) => format(['rate','money'].includes(key) ? key : 'count',value);
@@ -219,11 +215,7 @@ async function analyticsView(params) {
   const columns = Object.entries(t.analyticsMetrics);
   // Keep the selected measure next to the name, including on narrow screens.
   columns.unshift(...columns.splice(columns.findIndex(([key])=>key===metric),1));
-  const tiles = Object.entries(t.analyticsLeaders).filter(([key])=>leaders[key]).map(([key,label])=>{
-    const row = leaders[key];
-    return navigate({metric:key},`<span>${e(label)}</span><strong>${e(show(key,row[key]))}</strong>
-      <span>${e(row.name || row.id)}${row.ties>1 ? ` ${e(t.analyticsTies(row.ties-1))}` : ''}</span>`,'analytics-leader');
-  }).join('');
+  const tips = {...t.columnTips, rate:t.analyticsMinStarts(data.rate_min_starts), ...(role==='horse' ? {} : {money:t.analyticsPersonMoney})};
   const returnTo = route('analytics',{...filters,offset:data.offset});
   const rows = data.rows.map(row=>{
     return `<tr><td class="numeric rank"><span class="place" data-podium="${row.rank<=3?row.rank:''}">${e(row.rank)}</span></td><th scope="row">${entity(role,row.id,row.name || row.id,{returnTo})}</th>${columns.map(([key])=>
@@ -231,15 +223,11 @@ async function analyticsView(params) {
   }).join('');
   const range = coverage.races ? t.analyticsCoverage(show('count',coverage.races),dateText(coverage.first),dateText(coverage.last)) : '';
   return `<section class="analytics-view">${header(t.analytics,range)}
-    ${analyticsTabs(role,{metric,period})}
-    <div class="analytics-filters"><nav class="segmented" aria-label="${e(t.analyticsPeriod)}">${Object.entries(t.analyticsPeriods).map(([key,label])=>
+    <div class="toolbar">${analyticsTabs(role,{metric,period})}<nav class="tabs" aria-label="${e(t.analyticsPeriod)}">${Object.entries(t.analyticsPeriods).map(([key,label])=>
       navigate({period:key},e(label),key===period?'selected':'')).join('')}</nav></div>
-    ${tiles ? `<details class="leader-summary"><summary>${e(t.analyticsSummary)}</summary><div class="analytics-leaders">${tiles}</div></details>` : ''}
-    ${role!=='horse' ? `<p class="analytics-caption">${e(t.analyticsPersonMoney)}</p>` : ''}
-    ${metric==='rate' ? `<p class="analytics-caption">${e(t.analyticsMinStarts(data.rate_min_starts))}</p>` : ''}
     <div class="table-scroll" tabindex="0" role="region" aria-label="${e(roles[role])}"><table class="leaderboard"><thead><tr>
     <th scope="col" class="numeric">${e(t.analyticsRank)}</th><th scope="col">${e(t[role])}</th>
-    ${columns.map(([key,label])=>`<th scope="col" class="numeric"${key===metric?' aria-sort="descending"':''}>${navigate({metric:key},e(label)+(key===metric?' ↓':''))}</th>`).join('')}</tr></thead>
+    ${columns.map(([key,label])=>`<th scope="col" class="numeric"${key===metric?' aria-sort="descending"':''}>${link('analytics',{...filters,metric:key},e(label)+(key===metric?' ↓':''),'',tips[key])}</th>`).join('')}</tr></thead>
     <tbody>${rows || `<tr><td colspan="7">${e(t.analyticsEmpty)}</td></tr>`}</tbody></table></div>
     ${peoplePagination('analytics',filters,data,t.analyticsPages)}</section>`;
 }
@@ -259,8 +247,8 @@ function trackPhoto(track) {
   if (!image) return '';
   const credit = image.author ? [image.author,image.year].filter(Boolean).join(' · ') : t.trackImageSource(image.publisher);
   const license = image.license_url ? ` · ${externalLink(image.license_url,image.license)}` : '';
-  const modification = image.rights_status === 'not-specified' ? t.trackImageUnchanged : t.imageResized;
-  return `<figure class="track-photo"><img src="${e(image.path)}" width="${image.width}" height="${image.height}" alt="${e(t.trackPhotoAlt(track.name))}"><figcaption>${externalLink(image.source, credit)}${license}<span>${e(modification)}</span></figcaption></figure>`;
+  const modification = image.rights_status === 'not-specified' ? '' : `<span>${e(t.imageResized)}</span>`;
+  return `<figure class="track-photo"><img src="${e(image.path)}" width="${image.width}" height="${image.height}" alt="${e(t.trackPhotoAlt(track.name))}"><figcaption>${externalLink(image.source, credit)}${license}${modification}</figcaption></figure>`;
 }
 
 function trackCard(track, returnTo) {
@@ -286,16 +274,15 @@ async function trackView(params) {
   const facts = [track.address || track.city, t.trackCategories[track.category]].filter(Boolean);
   const technical = track.technical;
   const tabs = ['upcoming', 'history'].map(period => link('track', {...params, period, offset: 0},
-    e(`${period === 'upcoming' ? t.upcomingShort : t.historyShort} (${data[`${period}_count`]})`), data.period === period ? 'selected' : '')).join('');
+    `${e(period === 'upcoming' ? t.upcomingShort : t.historyShort)}<small>${e(format('count',data[`${period}_count`]))}</small>`, data.period === period ? 'selected' : '')).join('');
   return `${originBack(params.returnTo || route('tracks'))}${profileHead(avatar('track',track.code,track.name,'large'),track.name,e(facts.join(' · ')),null,
       `<span class="track-links">${track.website ? externalLink(track.website, t.trackWebsite) : ''}${coords ? externalLink(`https://www.openstreetmap.org/?mlat=${coords.latitude}&mlon=${coords.longitude}#map=15/${coords.latitude}/${coords.longitude}`, t.trackMap) : ''}</span>`)}
     <div class="track-profile"><aside>${trackPhoto(track)}${technical ? `<section class="track-facts"><h2>${e(t.trackTechnical)}</h2><dl>${Object.keys(t.trackDimensions).filter(key => technical[key] != null).map(key => `<dt>${e(t.trackDimensions[key])}</dt><dd>${e(technical[key])} m</dd>`).join('')}</dl></section>` : ''}</aside>
-    <section class="track-meetings"><div class="section-heading"><h2>${e(t.meetingHeading)}</h2></div>
-      <nav class="profile-tabs" aria-label="${e(t.trackMeetings)}">${tabs}</nav>
+    <section class="track-meetings"><div class="toolbar"><h2>${e(t.meetingHeading)}</h2><nav class="tabs" aria-label="${e(t.trackMeetings)}">${tabs}</nav></div>
       ${data.rows.length ? `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.trackMeetings)}"><table><thead><tr>${[t.date,t.meetingHeading,t.raceHeading].map(label => `<th scope="col">${e(label)}</th>`).join('')}</tr></thead><tbody>${data.rows.map(m => `<tr><td>${link('calendar', {from:m.date,to:m.date,track:m.track,day:m.date,course:m.track,returnTo:returnContext(location.hash)}, e(dateText(m.date,{weekday:'short'})), 'horse-name')}<small>${e((m.start_time || '').slice(0,5))}</small></td><td>${e(m.name || track.name)}${m.canceled ? badge(t.canceled,'warning') : ''}</td><td><div class="track-races">${m.races.map(r => link('race', {date:m.date,track:m.track,number:r.number,returnTo:returnContext(location.hash)}, `<span class="cloth" aria-hidden="true">${e(r.number)}</span><span class="sr-only">${e(t.race(r.number))}</span>`)).join('') || `<span class="muted">${e(t.noRaces)}</span>`}</div></td></tr>`).join('')}</tbody></table></div>` : empty(t.noTrackMeetings, '')}
       ${peoplePagination('track', {...params,period:data.period}, data, t.meetingPages)}
     </section></div>
-    <details class="track-sources"><summary>${e(t.trackSources)}</summary><ul>${track.sources.map(s => `<li>${externalLink(s.url, s.kind === 'technical' ? t.trackTechnical : t.trackDirectorySource)} · ${e(t.sourceChecked(dateText(s.checked)))}</li>`).join('')}${track.fetched_at ? `<li>${source()} · ${e(t.trackObserved(timestamp(track.fetched_at)))}${track.observed.date ? ` · ${e(t.trackObservationDay(dateText(track.observed.date)))}` : ''}</li>` : ''}</ul><p>${e(t.trackScope)}</p></details>`;
+    <details class="track-sources"><summary>${e(t.trackSources)}</summary><ul>${track.sources.map(s => `<li>${externalLink(s.url, s.kind === 'technical' ? t.trackTechnical : t.trackDirectorySource)} · ${e(t.sourceChecked(dateText(s.checked)))}</li>`).join('')}${track.fetched_at ? `<li>${source()} · ${e(t.trackObserved(timestamp(track.fetched_at)))}${track.observed.date ? ` · ${e(t.trackObservationDay(dateText(track.observed.date)))}` : ''}</li>` : ''}</ul></details>`;
 }
 
 async function meetingView(params) {
@@ -341,13 +328,14 @@ function columnStyle(key) {
 }
 
 function staticHeader(key) {
-  return `<th scope="col"${columnStyle(key)}>${e(t[key])}</th>`;
+  const tip = t.columnTips[key];
+  return `<th scope="col"${columnStyle(key)}>${tip ? `<span data-tip="${e(tip)}">${e(t[key])}</span>` : e(t[key])}</th>`;
 }
 
-function sortHeader(key, label, params = parseRoute(location.hash).params, hint = t.columnTips[key] || '') {
+function sortHeader(key, label, params = parseRoute(location.hash).params, hint = t.columnTips[key] || '', below = '') {
   const active = params.sort === key;
   const next = nextSort(params, key);
-  return `<th scope="col"${columnStyle(key)} aria-sort="${active ? params.dir === 'desc' ? 'descending' : 'ascending' : 'none'}"><button type="button" id="sort-${e(key)}" data-sort="${e(key)}" aria-label="${e(t.sortColumn(label,next.dir))}" ${hint ? `data-tip="${e(hint)}"` : ''}>${e(label)}<span aria-hidden="true">${active ? params.dir === 'desc' ? '↓' : '↑' : '↕'}</span></button></th>`;
+  return `<th scope="col"${columnStyle(key)} aria-sort="${active ? params.dir === 'desc' ? 'descending' : 'ascending' : 'none'}"><button type="button" id="sort-${e(key)}" data-sort="${e(key)}" aria-label="${e(t.sortColumn(label,next.dir))}" ${hint ? `data-tip="${e(hint)}"` : ''}>${e(label)}${below ? `<small>${e(below)}</small>` : ''}<span aria-hidden="true">${active ? params.dir === 'desc' ? '↓' : '↑' : '↕'}</span></button></th>`;
 }
 
 function disclosure(kind, id, name, before = '', roles = [kind]) {
@@ -357,30 +345,15 @@ function disclosure(kind, id, name, before = '', roles = [kind]) {
 const chevronHeader = '<th class="chevron-cell" aria-hidden="true"></th>';
 const chevronCell = `<td class="chevron-cell"><span class="row-chevron">${icon('chevron')}</span></td>`;
 
-function raceSort(params = parseRoute(location.hash).params) {
-  return params.sort ? params : {sort: raceOrder(params) === 'result' ? 'placing' : '', dir:'asc'};
-}
+// The neural network leads and the newest CatBoost follows, when their forecasts exist.
+const forecasts = prediction => [['neural',t.neural,prediction?.neural],['cat5',t.cat5,prediction?.cat5],
+  ['prediction',prediction?.mode==='backtest'?t.catLegacy:t.cat,prediction]].filter(([,,p])=>visibleForecast(p)).slice(0,2);
 
-function raceContext({prediction, race, meeting}) {
-  const companions = [[t.neural,prediction?.neural],[t.cat5,prediction?.cat5]].filter(([,p])=>p);
-  const companion = companions.find(([,p])=>visibleForecast(p))?.[1];
-  const ready = visibleForecast(prediction);
-  const unavailable = {unsupported:t.predictionUnsupported, unknown_result:t.predictionUnknownResult,
-    stale:t.predictionStale, changed_field:t.predictionChanged};
-  const label = ready ? (prediction.mode === 'forecast' ? t.predictionForecast : t.predictionBacktest)
-    : unavailable[prediction?.status] || t.noPrediction;
-  if (!companion && label === t.noPrediction) return '';
-  const summary = companion ? (companion.mode.endsWith('_replay') ? t.predictionBacktest : t.predictionForecast) : label;
-  return `<details class="race-context"><summary>${e(summary)}${ready && prediction.mode==='forecast' ? ' · '+e(timestamp(prediction.created_at)) : ''}</summary>
-    ${meeting.name ? `<p class="event-mobile">${e(meeting.name)}</p>` : ''}
-    ${summary===t.predictionBacktest ? `<p>${e(t.predictionTestNote)}</p>` : ''}
-    ${companions.map(([name,p])=>`<p>${e(name)} · ${visibleForecast(p)
-      ? e((p.mode.endsWith('_replay')?'':timestamp(p.created_at)+' · ')+t.learnedThrough(dateText(p.training_end)))
-      : e(unavailable[p.status] || t.noPrediction)}</p>`).join('')}
-    ${ready ? `<p>${e(prediction.mode==='backtest'?t.catLegacy:t.predictionModel)} · ${prediction.mode==='forecast'?e(timestamp(prediction.created_at))+'.':''}
-      ${prediction.training_end ? e(t.learnedThrough(dateText(prediction.training_end))) : ''}</p>` : ''}
-    <p>${e(t.sourceTime)} ${e(t.formHint)} ${e(race.has_results?t.resultHint:t.noResultHint)}</p></details>
-    ${forecastNotice([...companions,[t.cat,prediction]].filter(([,p])=>visibleForecast(p)))}`;
+// They share one column, so any forecast order means the order of the leading one.
+function raceSort(params = parseRoute(location.hash).params) {
+  if (!params.sort) return {sort: raceOrder(params) === 'result' ? 'placing' : '', dir:'asc'};
+  const [lead] = forecasts(currentRace?.prediction);
+  return lead && ['neural','cat5','prediction'].includes(params.sort) ? {...params,sort:lead[0]} : params;
 }
 
 const formDate = day => dateText(day,{year:day.slice(0,4) === currentRace.meeting.date.slice(0,4) ? undefined : '2-digit'});
@@ -398,13 +371,12 @@ function raceTable({race, entries, form, toto, prediction, meeting}) {
   const sort = raceSort();
   const results = race.has_results;
   const showDistance = showRaceDistance(race,entries);
-  const models = [['neural',t.neural,prediction?.neural,'net'],['cat5',t.cat5,prediction?.cat5,'v5'],
-    ['prediction',prediction?.mode==='backtest'?t.catLegacy:t.cat,prediction,'']].filter(([,,p])=>visibleForecast(p));
+  const models = forecasts(prediction);
   const columns = [['number',t.number],['name',t.horse],
     ...(results ? [['placing',t.placing],['time',t.kmTime]] : []),
     ['form',t.recentForm],['driver',t.driver],...(showDistance ? [['distance',t.distance]] : []),
-    ...models,
-    ['odds',models.length===3?t.oddsShort:t.winOdds],...(results ? [['prize',t.prize]] : [])];
+    ...models.slice(0,1).map(([key])=>[key,t.forecast]),
+    ['odds',t.oddsShort],...(results ? [['prize',t.prize]] : [])];
   const returnTo = returnContext(location.hash);
   const followed = new Set(savedState(loadSaved).ids);
   const best = models.map(([,,p])=>p.status==='ready' ? Math.max(...entries.map(r=>runnerPrediction(r,p)?.probability ?? 0)) : null);
@@ -423,28 +395,32 @@ function raceTable({race, entries, form, toto, prediction, meeting}) {
       <td class="form-cell">${formChips(form[r.horseId] || [],{dates:formDate})}</td>
       <td class="driver">${runnerPeople(r,returnTo)}</td>
       ${showDistance ? `<td class="numeric distance">${e(r.distance ? r.distance+' m' : t.unknown)}</td>` : ''}
-      ${models.map(([,label,p,cls],i)=>predictionCell(r,p,label,cls,i,best[i])).join('')}${oddsCell(r,toto)}
+      ${models.length ? forecastCell(r,models,best) : ''}${oddsCell(r,toto)}
       ${results ? `<td class="numeric prize">${e(prizeText(r))}</td>` : ''}
       ${chevronCell}</tr>`;
   }).join('');
   return `<div id="save-feedback" role="status"></div>
     <div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.racecard)}">
-      <table class="runner-table${['',' modeled',' modeled dual',' modeled triple'][models.length]}"><thead><tr>${columns.map(([key,label])=>sortHeader(key,label,sort)).join('')}${chevronHeader}</tr></thead>
+      <table class="runner-table${models.length?' modeled':''}"><thead><tr>${columns.map(([key,label])=>key===models[0]?.[0]
+        ? sortHeader(key,label,sort,`${t.forecastTip}\n${models.map(([,name])=>name).join(', ')}`,models[1] ? t.catLegacy : '') : sortHeader(key,label,sort)).join('')}${chevronHeader}</tr></thead>
       <tbody>${rows}</tbody></table></div>`;
 }
 
 const percent = value => format('rate',value);
-function predictionCell(entry, prediction, label, cls, index, best) {
-  const runner = runnerPrediction(entry,prediction);
-  return `<td class="numeric prediction-cell ${cls}${index===0?' first':''}${runner && runner.probability===best?' best':''}" data-label="${e(label)}" ${runner ? `data-tip="${e(t.predictionHistory(runner.history_count))}"` : ''}><strong>${runner ? e(percent(runner.probability)) : e(t.unknown)}</strong></td>`;
+function forecastCell(entry, models, best) {
+  const picks = models.map(([,name,p],i)=>({name,runner:runnerPrediction(entry,p),best:best[i]}));
+  const known = picks.filter(({runner})=>runner);
+  const tip = [...known.map(({name,runner})=>`${name} ${percent(runner.probability)}`), known.length && t.predictionHistory(known[0].runner.history_count)].filter(Boolean).join('\n');
+  const value = ({runner,best}, tag, name = '') => `<${tag}${runner?.probability===best?' class="best"':''}${name}>${e(runner ? percent(runner.probability) : t.unknown)}</${tag}>`;
+  return `<td class="numeric prediction-cell" data-label="${e(t.forecast)}" ${tip ? `data-tip="${e(tip)}"` : ''}>${value(picks[0],'strong')}${picks[1] ? value(picks[1],'small',` data-model="${e(t.catLegacy)}"`) : ''}</td>`;
 }
+
 function raceDetail(data, calendarContext = {}) {
-  const {meeting:m,race:r,races,entries} = data;
+  const {meeting:m,race:r,races,entries,prediction} = data;
   return `<div class="selected-heading">${avatar('track',m.track,trackName(m),'medium')}<div><h2>${e(trackName(m))}</h2><p>${e(dateText(m.date,{weekday:'long'}))}${m.name?`<span class="event-name"> · ${e(m.name)}</span>`:''}</p></div>${venueLink(m)}</div>
     ${m.canceled?badge(t.canceled,'warning'):''}<nav class="race-tabs" aria-label="${e(t.raceHeading)}">${races.map(item=>link('calendar',calendarParams(calendarContext,m,item.number),
       `<strong>${e(t.race(item.number))}</strong><small>${e(item.data.plannedTime || t.unknown)}</small>`,item.number===r.number?'selected':'')).join('')}</nav>
-    <section class="race-detail"><div class="race-heading"><div><h2>${e(t.race(r.number))} <span>${e(r.data.plannedTime?t.at(r.data.plannedTime):'')}</span></h2><p>${e(raceMeta(r))} · ${e(r.entry_count===null?t.noUpdate:t.entries(entries.length))}</p></div><aside class="race-status">${badge(r.has_results?t.results:r.field_fetched_at?t.racecard:t.incomplete,r.has_results?'success':'')}${freshness(r.field_fetched_at)}</aside></div>
-    ${entries.length ? raceContext(data) : ''}
+    <section class="race-detail"><div class="race-heading"><div><h2>${e(t.race(r.number))} <span>${e(r.data.plannedTime?t.at(r.data.plannedTime):'')}</span></h2><p>${e(raceMeta(r))} · ${e(r.entry_count===null?t.noUpdate:t.entries(entries.length))}</p></div><aside class="race-status">${forecastChanges(forecasts(prediction).map(([,name,p])=>[name,p]))}${badge(r.has_results?t.results:r.field_fetched_at?t.racecard:t.incomplete,r.has_results?'success':'')}${freshness(r.field_fetched_at)}</aside></div>
     <div id="race-table">${r.field_fetched_at===null?empty(t.noField,''):!entries.length?empty(t.emptyField,''):raceTable(data)}</div>
     </section>`;
 }
@@ -529,10 +505,19 @@ function peoplePagination(name, params, data, label) {
 
 async function peopleView(params) { return directoryView('people',params); }
 
-function activityToolbar(params, data, includeHorses = false) {
-  const {name} = parseRoute(location.hash);
-  return `<div class="activity-controls"><nav class="segmented" aria-label="${e(t.activity)}">${['upcoming','history',...(includeHorses?['horses']:[])].map(period=>link(name,{...params,period,offset:0,sort:'',dir:''},`${e(period==='horses'?t.relatedHorses:period==='upcoming'?t.upcomingShort:t.historyShort)} (${e(period==='horses'?data.summary.horses:period==='upcoming'?data.summary.upcoming:data.summary.entries-data.summary.upcoming)})`,period===data.period?'selected':'')).join('')}</nav>
-    ${data.period!=='horses'?`<form id="activity-filter" class="activity-filter">${selectFilter('track',t.track,[['',t.allTracks],...Object.entries(overview.tracks)],params.track)}<button class="sr-only" tabindex="-1">${e(t.apply)}</button></form>`:''}</div>`;
+// One row of sections for a profile: its starts by period, then the other views.
+function profileNav(name, params, data, views, extra = '') {
+  const {id,role,returnTo,track} = params;
+  const kept = Object.fromEntries(Object.entries({id,role,returnTo}).filter(([,value])=>value));
+  const current = views.some(([section])=>section===params.section) ? params.section : data.period;
+  const {summary} = data;
+  const periods = [['upcoming',t.upcomingShort,summary.upcoming],['history',t.historyShort,summary.entries-summary.upcoming],
+    ...(name==='person'?[['horses',t.relatedHorses,summary.horses]]:[])];
+  const tab = (change,label,key) => link(name,{...kept,...change},label,key===current?'selected':'');
+  const byTrack = ['upcoming','history'].includes(current);
+  return `<div class="toolbar"><nav class="tabs" aria-label="${e(t.profileSections)}">${periods.map(([period,label,count])=>
+    tab({period,...(track && period!=='horses'?{track}:{})},`${e(label)}<small>${e(format('count',count))}</small>`,period)).join('')}${views.map(([section,label])=>tab({section},e(label),section)).join('')}</nav>
+    ${byTrack||extra?`<div class="toolbar-tools">${extra}${byTrack?`<form id="activity-filter" class="activity-filter">${selectFilter('track',t.track,[['',t.allTracks],...Object.entries(overview.tracks)],track)}<button class="sr-only" tabindex="-1">${e(t.apply)}</button></form>`:''}</div>`:''}</div>`;
 }
 
 function activityTable(rows, params, {horse = false, preview = false, role = ''} = {}) {
@@ -556,19 +541,22 @@ function activityTable(rows, params, {horse = false, preview = false, role = ''}
     <tbody>${rows.map(s=>`<tr ${preview?'':`class="expandable" ${disclosure('horse',s.horse_id,s.data.horseName,s.date)} data-entry="${e(JSON.stringify(s.data))}"`}>${columns.map(([,label,cls,cell])=>`<td class="${cls}" data-label="${e(label)}">${cell(s)}</td>`).join('')}${preview?'':chevronCell}</tr>`).join('')}</tbody></table></div>`;
 }
 
+// Horses of one person: their starts and wins together, then the horse's own career.
 function linkedHorseTable(rows, params) {
   const day = value => value ? e(dateText(value)) : e(t.unknown);
-  return `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.relatedHorses)}"><table class="linked-table"><thead><tr>${[['name',t.horse],['entries',t.entriesShort],['last_date',t.lastStart],['next_date',t.nextStart]].map(([k,l])=>sortHeader(k,l,params)).join('')}${chevronHeader}</tr></thead><tbody>${rows.map(h=>`<tr class="expandable" ${disclosure('horse',h.id,h.name)}><td>${entity('horse',h.id,h.name)}</td><td class="numeric">${e(h.entries??t.unknown)}</td><td>${day(h.last_date)}</td><td>${day(h.next_date)}</td>${chevronCell}</tr>`).join('')}</tbody></table></div>`;
+  const number = (kind,value,label) => `<td class="numeric" data-label="${e(label)}">${e(format(kind,value))}</td>`;
+  const columns = [['name',t.horse],['entries',t.sharedStarts],['wins',t.sharedWins],['last_date',t.lastStart],['next_date',t.nextStart]];
+  return `<div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.relatedHorses)}"><table class="linked-table shared"><thead><tr>${columns.map(([k,l])=>sortHeader(k,l,params,'')).join('')}<th scope="col" class="numeric"><span data-tip="${e(t.columnTips.money)}">${e(t.analyticsMetrics.money)}</span></th>${chevronHeader}</tr></thead><tbody>${rows.map(h=>`<tr class="expandable" ${disclosure('horse',h.id,h.name)}><td>${entity('horse',h.id,h.name,{detail:e(horseDetail(h))})}</td>${number('count',h.entries,t.sharedStarts)}${number('count',h.wins,t.sharedWins)}<td>${day(h.last_date)}</td><td>${day(h.next_date)}</td>${number('money',h.money,t.analyticsMetrics.money)}${chevronCell}</tr>`).join('')}</tbody></table></div>`;
 }
 
 function activityContent(data, params, horse = false) {
-  return `${activityToolbar(params,data,!horse)}${data.rows.length?(data.period==='horses'?linkedHorseTable(data.rows,params):activityTable(data.rows,{...params,period:data.period},{horse,role:horse?'':params.role})):empty(data.period==='upcoming'?t.noUpcoming:t.noHistory,'')}${peoplePagination(parseRoute(location.hash).name,{...params,period:data.period},data,t.startPages)}`;
+  return `${data.rows.length?(data.period==='horses'?linkedHorseTable(data.rows,params):activityTable(data.rows,{...params,period:data.period},{horse,role:horse?'':params.role})):empty(data.period==='upcoming'?t.noUpcoming:t.noHistory,'')}${peoplePagination(parseRoute(location.hash).name,{...params,period:data.period},data,t.startPages)}`;
 }
 
 function roleSwitch(data, {id,role,section,returnTo}) {
   if (data.roles.length < 2) return '';
   const kept = Object.fromEntries(Object.entries({section,returnTo}).filter(([,value])=>value));
-  return `<nav class="segmented" aria-label="${e(t.role)}">${['driver','trainer'].map(key=>
+  return `<nav class="tabs" aria-label="${e(t.role)}">${['driver','trainer'].map(key=>
     link('person',{id,role:key,...kept},e(t.asRole[key]),key===role?'selected':'')).join('')}</nav>`;
 }
 
@@ -579,8 +567,8 @@ async function personView(params) {
   currentJourney = journey;
   const own = data.own_starts ? `<span data-tip="${e(t.ownStarts(format('count',data.own_starts)))}">${e(roleText(data.roles.map(r=>r.role)))}</span>` : e(roleText(data.roles.map(r=>r.role)));
   return `${originBack(params.returnTo||route('people'))}${profileHead(portrait(data.photo,p.role,p.id,name),name,`${own} · ${e(t.horseCountShort(format('count',data.summary.horses)))}`,data.career,saveButton(String(p.id),{role:p.role,name}))}
-    <div class="profile-bar">${profileTabs('person',params,[['',t.activity],['tracks',t.tracksAndYears]])}${roleSwitch(data,params)}</div>
-    ${onMap ? journeySection(journey,role) || empty(t.noJourney,'') : activityContent(data,params)}${pageSource(`${t.personScope} ${t.relationshipScope}`,p.fetched_at)}`;
+    ${profileNav('person',params,data,[['tracks',t.tracksAndYears]],roleSwitch(data,params))}
+    ${onMap ? journeySection(journey,role) || empty(t.noJourney,'') : activityContent(data,params)}${pageSource(p.fetched_at)}`;
 }
 
 function relatedHorseTable(horses, sortable = false) {
@@ -593,8 +581,8 @@ async function partyView(params) {
   const p = data.party;
   const back = personReturnRoute(params.returnTo,p.role);
   const labels = {home:t.backHome,analytics:t.backAnalytics,people:t.backPeople,horse:t.backHorse,party:t.backParty,person:t.backPerson,race:t.backRace,calendar:t.backCalendar,saved:t.backSaved};
-  return `${link(back.name,back.params,`${icon('back')}${e(labels[back.name])}`,'back-link')}${profileHead(avatar(p.role,p.id,p.name,'large'),p.name,`${e(t[p.role])} · ${e(t.horseCountShort(data.total))}`,null,saveButton(String(p.id),{role:p.role,name:p.name}))}
-    ${relatedHorseTable(data.horses,true)}${peoplePagination('party',params,data,t.peoplePages)}${pageSource(`${t.partyScope} ${t.profileScope}`,p.fetched_at)}`;
+  return `${link(back.name,back.params,`${icon('back')}${e(labels[back.name])}`,'back-link')}${profileHead(avatar(p.role,p.id,p.name,'large'),p.name,`<span data-tip="${e(t.partyScope)}">${e(t[p.role])}</span> · ${e(t.horseCountShort(data.total))}`,null,saveButton(String(p.id),{role:p.role,name:p.name}))}
+    ${relatedHorseTable(data.horses,true)}${peoplePagination('party',params,data,t.peoplePages)}${pageSource(p.fetched_at)}`;
 }
 
 function pedigreeBranches(parents) {
@@ -619,16 +607,15 @@ function horseFacts(data, entry) {
 }
 const factList = facts => facts.length ? `<dl class="fact-list">${facts.map(([label,value])=>`<div><dt>${e(label)}</dt><dd>${value}</dd></div>`).join('')}</dl>` : '';
 
-function horseBackground(data) {
-  const facts = horseFacts(data);
-  return `<section class="horse-background"><div class="panel"><h2>${e(t.profileTitle)}</h2>${facts.length ? factList(facts) : `<p>${e(data.profile_status === 'pending' ? t.profilePending : t.profileNotCollected)}</p>`}</div>
-    <div class="panel"><h2>${e(t.pedigree)}</h2>${pedigreeBranches(data.pedigree)}</div></section>`;
+function familySection(data, params) {
+  const offspring = offspringSection(data.offspring,params);
+  return `<div class="family${offspring ? ' with-offspring' : ''}"><section class="panel"><h2>${e(t.pedigree)}</h2>${pedigreeBranches(data.pedigree)}</section>${offspring}</div>`;
 }
 
 function offspringSection(data, params) {
   const page = offset => link('horse',{...params,offspring_offset:offset},e(offset<data.offset ? t.previous : t.next),'button');
   if (!data.total) return '';
-  return `<section class="offspring-section"><div class="section-heading"><h2>${e(t.offspring)} · ${e(data.total)}</h2></div>${relatedHorseTable(data.horses,true)}${data.total>data.limit ? `<nav class="pagination" aria-label="${e(t.offspringPages)}">${data.offset ? page(Math.max(0,data.offset-data.limit)) : '<span></span>'}<span>${e(t.page(data.offset+1,Math.min(data.offset+data.limit,data.total),data.total))}</span>${data.offset+data.limit<data.total ? page(data.offset+data.limit) : '<span></span>'}</nav>` : ''}</section>`;
+  return `<section class="offspring-section"><div class="section-heading"><h2>${e(t.offspring)}</h2><span>${e(data.total)}</span></div>${relatedHorseTable(data.horses,true)}${data.total>data.limit ? `<nav class="pagination" aria-label="${e(t.offspringPages)}">${data.offset ? page(Math.max(0,data.offset-data.limit)) : '<span></span>'}<span>${e(t.page(data.offset+1,Math.min(data.offset+data.limit,data.total),data.total))}</span>${data.offset+data.limit<data.total ? page(data.offset+data.limit) : '<span></span>'}</nav>` : ''}</section>`;
 }
 
 function savedState(read) {
@@ -689,14 +676,6 @@ async function savedView() {
   return intro + `<div id="save-feedback" role="status"></div><div class="watch-list">${cards.join('')}</div>`;
 }
 
-function profileTabs(name, params, tabs) {
-  const current = tabs.some(([section])=>section===params.section) ? params.section : '';
-  const {id,role,returnTo} = params;
-  const kept = Object.fromEntries(Object.entries({id,role,returnTo}).filter(([,value])=>value));
-  return `<nav class="profile-tabs" aria-label="${e(t.profileSections)}">${tabs.map(([section,label])=>
-    link(name,{...kept,...(section?{section}:{})},e(label),section===current?'selected':'')).join('')}</nav>`;
-}
-
 const portrait = (photo, kind, id, name) => photo ? photoFigure(photo,name) : avatar(kind,id,name,'large');
 
 async function horseView(params) {
@@ -709,11 +688,12 @@ async function horseView(params) {
   currentJourney = journey;
   const h = data.horse, p = data.profile?.data;
   const age = p?.birthDate && Number(today.slice(0,4))-Number(p.birthDate.slice(0,4));
-  const facts = horseFacts(data);
-  return `${originBack(params.returnTo||route('horses'))}${profileHead(portrait(data.photo,'horse',h.id,h.name),h.name,e([horseDetail({breed:h.breed,gender:p?.gender,age:age ?? null}),p?.color?.length>1&&p.color].filter(Boolean).join(' · ')),activity.career,saveButton(h.id))}
-    <div class="profile-bar">${profileTabs('horse',params,[['',t.activity],['tracks',t.tracksAndYears],['family',t.family]])}</div>
-    ${onMap?journeySection(journey,'horse') || empty(t.noJourney,''):family?`${horseBackground(data)}${offspringSection(data.offspring,params)}`:`<div class="horse-activity-layout"><section>${activityContent(activity,params,true)}</section>${facts.length?`<aside class="panel"><h2>${e(t.profileTitle)}</h2>${factList(facts)}</aside>`:''}</div>`}
-    ${pageSource([t.profileScope,t.historyHint,...(family ? [t.pedigreeHint,t.offspringHint] : [])].join(' '),h.fetched_at)}`;
+  // Its gender and colour already follow the name.
+  const facts = factList(horseFacts(data).filter(([label])=>![t.gender,t.coat].includes(label))) || `<p class="muted">${e(data.profile_status === 'pending' ? t.profilePending : t.profileNotCollected)}</p>`;
+  return `${originBack(params.returnTo||route('horses'))}${profileHead(portrait(data.photo,'horse',h.id,h.name),h.name,e([horseDetail({breed:h.breed,gender:p?.gender,age:age ?? null}),p?.color?.length>1&&p.color,p?.dead&&t.dead.toLowerCase()].filter(Boolean).join(' · ')),activity.career,saveButton(h.id),facts)}
+    ${profileNav('horse',params,activity,[['tracks',t.tracksAndYears],['family',t.family]])}
+    ${onMap?journeySection(journey,'horse') || empty(t.noJourney,''):family?familySection(data,params):activityContent(activity,params,true)}
+    ${pageSource(h.fetched_at)}`;
 }
 
 function submitFilters(form) {
@@ -740,7 +720,7 @@ function bind() {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(predictionFilter));
     const {params} = parseRoute(location.hash);
-    if(params.version && params.mode===values.mode) values.version=params.version;
+    if(params.version) values.version=params.version;
     predictionFilter.elements.to.setCustomValidity(values.to < values.from ? t.invalidRange : '');
     if(predictionFilter.reportValidity()) location.hash = route('predictions',values);
   });
@@ -781,7 +761,7 @@ async function readPreview(kind, id, before = '') {
   return data;
 }
 
-const openPage = (name, params) => link(name,{...params,returnTo:returnContext(location.hash)},`${e(t.fullPerson)}${icon('arrow')}`,'button primary');
+const openPage = (name, params) => link(name,{...params,returnTo:returnContext(location.hash)},`${e(t.fullPerson)}${icon('arrow')}`,'button');
 
 // An opened row: who this is on the left, the latest starts in the rest of the width.
 function previewCard(kind, data, name, sections, action) {
@@ -794,8 +774,8 @@ const latest = (data, options) => data.rows.length ? activityTable(data.rows,{pe
 function horsePreview(data, entry, people, roles, market, listed) {
   const {id,name} = data.horse;
   return `<div class="preview-layout">${previewCard('horse',data,name,[previewStats(data.activity.career,listed),factList(horseFacts(data,entry))],openPage('horse',{id}))}
-    <section class="preview-main"><h4>${e(t.latestStarts)}</h4>${latest({...data.activity,period:'history'},{horse:true})}${market}
-      ${roles.length ? `<div class="preview-people">${roles.map((role,i)=>startPerson(people[i],role,entry)).join('')}</div>` : ''}</section></div>`;
+    <section class="preview-main"><h4>${e(t.latestStarts)}</h4>${latest({...data.activity,period:'history'},{horse:true})}${market}</section>
+    ${roles.length ? `<section class="preview-people">${roles.map((role,i)=>startPerson(people[i],role,entry)).join('')}</section>` : ''}</div>`;
 }
 
 function personPreview(parts, listed) {
@@ -871,7 +851,7 @@ function sortTable(button) {
     control.querySelector('span').textContent=active?next.dir==='desc'?'↓':'↑':'↕';
     control.setAttribute('aria-label',t.sortColumn(control.childNodes[0].textContent,nextSort(next,key).dir));
   }
-  document.querySelectorAll('.race-tabs a,.quick-races a,.meeting-select,.week-arrow,#calendar-filter .segmented a,.meeting-browser .pagination a').forEach(anchor=>{
+  document.querySelectorAll('.race-tabs a,.quick-races a,.meeting-select,.week-arrow,#calendar-filter .tabs a,.meeting-browser .pagination a').forEach(anchor=>{
     const target=parseRoute(anchor.hash);delete target.params.order;delete target.params.sort;delete target.params.dir;
     if(next.sort)Object.assign(target.params,{sort:next.sort,dir:next.dir});anchor.href=route(target.name,target.params);
   });
@@ -917,6 +897,12 @@ app.addEventListener('focusin',event=>{
 });
 window.addEventListener('scroll',hideTip,{passive:true,capture:true});
 
+function saveFeedback(text, visible=false) {
+  const line = document.querySelector('#save-feedback');
+  line.classList.toggle('sr-only', !visible);
+  line.textContent = text;
+}
+
 app.addEventListener('click',event=>{
   if(event.target.closest('[data-theme-toggle]')){window.toggleTheme();markTheme();return;}
   const sort=event.target.closest('[data-sort]');if(sort){sortTable(sort);return;}
@@ -931,9 +917,10 @@ app.addEventListener('click',event=>{
       else {
         save.setAttribute('aria-pressed',String(active));
         if (!save.classList.contains('bookmark')) save.textContent=active?t.removeSaved:t.follow;
-        document.querySelector('#save-feedback').textContent=active?t.savedDone:t.savedRemoved;
+        // The button already shows it. A visible line would push the table down.
+        saveFeedback(active?t.savedDone:t.savedRemoved);
       }
-    } catch(error){document.querySelector('#save-feedback').textContent=error.message==='limit'?t.savedLimit:t.savedErrorHint;}
+    } catch(error){saveFeedback(error.message==='limit'?t.savedLimit:t.savedErrorHint,true);}
     return;
   }
   const retry=event.target.closest('.retry-preview');

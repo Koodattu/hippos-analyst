@@ -615,13 +615,22 @@ vuodet**, with a map, totals per track and year, and playback of a horse's start
 - **A name comes with its picture.** `entity()` in `ui.mjs` draws every horse,
   driver, trainer and track as a round picture and a name; `raceEntity()` does it
   for a race at a track. Without a photo the circle has initials.
-- **Links are surfaces.** Names, cards and rows light up under the pointer.
-  Nothing is underlined.
-- **Colour has a job.** Ink and white come from number cloths, cobalt marks what
-  can be used or is chosen, and gold, silver and bronze belong to placings. The
-  green, violet and brown belong to the prediction models.
-- **A race or start number is a cloth** (`.cloth`), and a result is a chip
+- **Two highlights, everywhere.** A row or card under the pointer, or an opened
+  one, gets the faint `--hover`. The thing itself (a name, button, bookmark, tab
+  or number) gets `--accent-soft` with accent text, and so does whatever is
+  selected. New controls join the shared selector under "States" in `styles.css`
+  and do not get a hover of their own. Nothing is underlined.
+- **Colour has a job.** Greys carry the page, cobalt marks what can be used or is
+  chosen, and gold, silver and bronze belong to placings. Prediction models have
+  names, not colours. Only a form's main button is filled.
+- **A race or start number is an outlined square** (`.cloth`), and a result is a chip
   (`placeChip()`, `formChips()`).
+- **No text that the reader can do without.** A heading, a number and its label are
+  enough. Method notes go to a tip on the heading they explain, and a line appears
+  in the page only when something is missing or has gone wrong.
+- **Fill the width before the height.** From about 1200px related panels stand side
+  by side, tabs and filters share one row (`.toolbar`), and lists use two or three
+  columns.
 - **Explain on demand.** `data-tip` on any element shows a tooltip that follows
   the pointer at once and also opens from the keyboard. Its first line is the
   title. Do not use `title`. Touch screens have no hover, so a tip may only
@@ -629,9 +638,11 @@ vuodet**, with a map, totals per track and year, and playback of a horse's start
 - **Sources stay on the profile.** A photo's origin, the update time and the
   limits of the data are on the page of that horse, person or track, closed by
   default. A photo's creator and licence stay visible there.
-- **An opened row uses the whole width:** a summary beside the latest starts, and
-  for a runner the driver and trainer below them. It leaves out totals that its
-  row already shows.
+- **An opened row uses the whole width** as one tinted block without inner boxes: a
+  summary beside the latest starts, and for a runner the driver and trainer beside
+  or below them. It leaves out totals that its row already shows.
+- **One forecast column.** The leading model's percentage is the cell's main number
+  and the newest CatBoost is the small one below it. The column sorts by the former.
 
 Career figures count competitive starts in the archive. A horse without any that
 has run pony races shows those instead; people's figures and the leaderboards

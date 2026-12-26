@@ -1,4 +1,4 @@
-import { entity, formChips, forecastNotice } from '../hippos_analyst/web/ui.mjs';
+import { entity, formChips, forecastChanges } from '../hippos_analyst/web/ui.mjs';
 import { coverageReport, predictionReport, study, liveComparison } from '../hippos_analyst/web/reports.mjs';
 import { loadSaved, toggleSaved, loadPeople, togglePerson, followedQuery } from '../hippos_analyst/web/saved.mjs';
 import { personReference, personReturnRoute, returnContext, sameView } from '../hippos_analyst/web/model.mjs';
@@ -355,13 +355,12 @@ test('archive distinguishes near-complete coverage from full coverage and paused
   const report = coverageReport(data,{},String);
   assert.match(report,/99,998/);
   assert.match(report,/Puuttuu 2/);
-  assert.match(report,/Päiväkalenterit 7/);
+  assert.match(report,/<dt>Päiväkalenterit<\/dt><dd>7<\/dd>/);
   assert.match(report,/2026-12-08–2026-12-15/);
-  assert.match(report,/26 vrk/);
+  assert.doesNotMatch(report,/keskeytetty/);
   assert.doesNotMatch(report,/NaN|Infinity|undefined/);
   const stopped = coverageReport({...data,paused:true},{},String);
   assert.match(stopped,/keskeytetty/);
-  assert.doesNotMatch(stopped,/26 vrk/);
 });
 
 test('missing odds leave the overall hit rate visible without inventing a comparison', () => {
@@ -484,13 +483,14 @@ test('changed live forecasts keep original chances only for the same horse and n
 test('racecard identifies only affected models and explains shared changes once', () => {
   const normal = ['CatBoost V4',{status:'ready'}];
   const changed = {status:'changed_field',changes:[['driver','15']]};
-  assert.equal(forecastNotice([normal]),'');
-  const mixed = forecastNotice([normal,['Neuroverkko',changed]]);
-  assert.match(mixed,/Neuroverkko.*15.*ohjastaja.*osumatilastoihin/);
+  assert.equal(forecastChanges([normal]),'');
+  const mixed = forecastChanges([normal,['Neuroverkko',changed]]);
+  assert.match(mixed,/Neuroverkko:\n.*15.*ohjastaja/);
   assert.doesNotMatch(mixed,/CatBoost/);
-  const shared = forecastNotice([['Neuroverkko',changed],['CatBoost V5',changed]]);
+  const shared = forecastChanges([['Neuroverkko',changed],['CatBoost V5',changed]]);
   assert.equal(shared.match(/ohjastaja/g).length,1);
-  assert.match(forecastNotice([['Neuroverkko',{status:'changed_field',changes:[]}]]),/aiempaa lähtölistaa/);
+  assert.doesNotMatch(shared,/Neuroverkko|CatBoost/);
+  assert.match(forecastChanges([['Neuroverkko',{status:'changed_field',changes:[]}]]),/Muutoksia ennusteen jälkeen/);
 });
 
 test('live picks share a denominator and wait for complete markets', () => {

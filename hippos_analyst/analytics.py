@@ -54,6 +54,7 @@ def pony_totals(archive, today):
     cached = cache.get('ponies') if cache is not None else None
     if cached and cached[0] == token:
         return cached[1]
+    archive.db.create_function('number', 1, browse.numeric, deterministic=True)
     place = f'result_place(e.absent,e.placing,{dq_column(archive.db)})'
     rows = archive.db.execute(f"""SELECT id,count(*) AS starts,sum(place IS 1) AS wins,
             sum(coalesce(place,0) BETWEEN 1 AND 3) AS podiums,sum(prize) AS money FROM (

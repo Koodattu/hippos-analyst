@@ -2,18 +2,17 @@ import { escapeHtml as e, route, calendarRaceRoute, hasResult, kilometerTime, po
 import { fi as t } from './locales/fi.mjs';
 import { avatar, trackTitle } from './photos.mjs';
 
-export function forecastNotice(models) {
+// What has changed on the racecard since the shown forecasts were made.
+export function forecastChanges(models) {
+  const changed = models.filter(([,forecast])=>forecast.status === 'changed_field');
+  if (!changed.length) return '';
   const groups = new Map();
-  for (const [name, forecast] of models) {
-    if (forecast.status !== 'changed_field') continue;
-    const text = (forecast.changes || []).map(([kind,n])=>t.fieldChanges[kind]?.(n)).filter(Boolean).join(' ');
-    if (!groups.has(text)) groups.set(text, []);
-    groups.get(text).push(name);
+  for (const [name, forecast] of changed) {
+    const text = (forecast.changes || []).map(([kind,n])=>t.fieldChanges[kind]?.(n)).filter(Boolean).join('\n');
+    groups.set(text, [...groups.get(text) || [], name]);
   }
-  if (!groups.size) return '';
-  return `<div class="forecast-notice">${[...groups].map(([text,names])=>
-    `<p><strong>${names.length===models.length?'':e(names.join(', '))+' · '}${e(t.predictionChanged)}</strong> ${e(text)} ${e(t.forecastExcluded)}</p>`
-  ).join('')}</div>`;
+  const lines = [...groups].flatMap(([text,names])=>[names.length === models.length ? '' : `${names.join(', ')}:`, text]).filter(Boolean);
+  return `<span class="badge warning" tabindex="0" data-tip="${e([t.changedSinceForecast,...lines].join('\n'))}">${e(t.changedSinceForecast)}</span>`;
 }
 
 const paths = {

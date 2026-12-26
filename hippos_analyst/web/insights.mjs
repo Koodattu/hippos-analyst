@@ -18,7 +18,7 @@ export function applySizes(root) {
 
 export function analyticsTabs(role, filters = {}) {
   const tabs = [['', t.overviewTab], ['horse',t.horses], ['driver',t.drivers], ['trainer',t.trainers]];
-  return `<nav class="profile-tabs" aria-label="${e(t.analytics)}">${tabs.map(([key,label]) =>
+  return `<nav class="tabs" aria-label="${e(t.analytics)}">${tabs.map(([key,label]) =>
     link('analytics', key ? {...filters,role:key} : {}, e(label), key === role ? 'selected' : '')).join('')}</nav>`;
 }
 
@@ -42,18 +42,15 @@ function legend(keys, labels) {
 
 function yearChart(data) {
   const max = Math.max(1,...data.years.map(y=>y.races));
-  const partial = y => Number(y.year) < data.complete_from || y.year === data.running_year;
-  const notes = [data.years.some(y => Number(y.year) < data.complete_from) && t.partialYears(data.years[0].year,data.complete_from-1),
-    data.years.some(y => y.year === data.running_year) && t.runningYear(data.running_year)].filter(Boolean);
+  const note = y => Number(y.year) < data.complete_from ? t.partialYear : y.year === data.running_year ? t.runningYear : '';
   const used = TYPES.filter(key => data.years.some(y => y.types[key]));
   return `<section class="panel chart-panel year-panel"><h2>${e(t.annualRaces)}</h2>${legend(used,t.raceTypes)}
     <div class="year-columns" role="group" aria-label="${e(t.annualRaces)}">${data.years.map(y => {
-      const tip = [`${y.year}: ${t.raceCount(count(y.races))}`, ...used.filter(key=>y.types[key]).map(key=>`${t.raceTypes[key]} ${count(y.types[key])}`)].join('\n');
+      const tip = [`${y.year}: ${t.raceCount(count(y.races))}`, ...used.filter(key=>y.types[key]).map(key=>`${t.raceTypes[key]} ${count(y.types[key])}`),note(y)].filter(Boolean).join('\n');
       const chosen = y.year === data.year;
-      return `<a class="year-column${partial(y) ? ' partial' : ''}${data.year !== 'all' && !chosen ? ' dimmed' : ''}" href="${e(route('analytics',chosen ? {} : {year:y.year}))}" ${chosen ? 'aria-current="true"' : ''} aria-label="${e(tip.replaceAll('\n',', '))}" data-tip="${e(tip)}">
+      return `<a class="year-column${note(y) ? ' partial' : ''}${data.year !== 'all' && !chosen ? ' dimmed' : ''}" href="${e(route('analytics',chosen ? {} : {year:y.year}))}" ${chosen ? 'aria-current="true"' : ''} aria-label="${e(tip.replaceAll('\n',', '))}" data-tip="${e(tip)}">
         <span class="stack" ${size(y.races/max)}>${used.filter(key=>y.types[key]).map(key=>`<i class="series-${key}" ${size(y.types[key]/y.races)}></i>`).join('')}</span><b>${e(y.year)}</b></a>`;
     }).join('')}</div>
-    ${notes.length ? `<p>${e(notes.join(' '))}</p>` : ''}
     <details><summary>${e(t.asTable)}</summary><div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.annualRaces)}"><table class="plain-table"><thead><tr><th scope="col">${e(t.statsYear)}</th><th scope="col" class="numeric">${e(t.raceHeading)}</th>${used.map(key=>`<th scope="col" class="numeric">${e(t.raceTypes[key])}</th>`).join('')}</tr></thead>
       <tbody>${[...data.years].reverse().map(y=>`<tr><th scope="row">${e(y.year)}</th><td class="numeric">${e(count(y.races))}</td>${used.map(key=>`<td class="numeric">${e(count(y.types[key] || 0))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></details></section>`;
 }
@@ -109,7 +106,7 @@ function paceLine(rows, breed) {
 function pace(data) {
   const complete = data.pace.filter(row=>Number(row.year)>=data.complete_from);
   const charts = ['warm','cold'].map(breed=>paceLine(complete,breed)).join('');
-  return charts ? `<section class="panel chart-panel"><h2>${e(t.paceTitle)}</h2><p>${e(t.paceHint)}</p><div class="pace-charts">${charts}</div></section>` : '';
+  return charts ? `<section class="panel chart-panel pace-panel"><h2>${e(t.paceTitle)}</h2><p>${e(t.paceHint)}</p><div class="pace-charts">${charts}</div></section>` : '';
 }
 
 function trackRanking(tracks, value, detail, limit = 10) {
@@ -126,26 +123,23 @@ export function insightsPage(data) {
   const weekday = index => new Intl.DateTimeFormat('fi-FI',{weekday:'long',timeZone:'UTC'}).format(Date.UTC(2024,0,1+index));
   // Several regional pony and local series share one listing without a real location.
   const tracks = data.tracks.filter(track=>track.city!=='Paikallisravit');
-  const elsewhere = data.tracks.filter(track=>track.city==='Paikallisravit').reduce((n,track)=>n+track.races,0);
-  return `<section class="insights"><div class="page-heading"><div><h1 tabindex="-1">${e(t.analytics)}</h1>${data.first ? `<p>${e(dateText(data.first))}–${e(dateText(data.last))}</p>` : ''}</div>
-      <form id="insight-filter"><label>${e(t.statsYear)}<select name="year"><option value="all">${e(t.allYears)}</option>${[...data.years].reverse().map(y=>`<option ${y.year===data.year?'selected':''}>${e(y.year)}</option>`).join('')}</select></label></form></div>
-    ${analyticsTabs('')}
+  return `<section class="insights"><div class="page-heading"><div><h1 tabindex="-1">${e(t.analytics)}</h1>${data.first ? `<p>${e(dateText(data.first))}–${e(dateText(data.last))}</p>` : ''}</div></div>
+    <div class="toolbar">${analyticsTabs('')}<form id="insight-filter"><label>${e(t.statsYear)}<select name="year"><option value="all">${e(t.allYears)}</option>${[...data.years].reverse().map(y=>`<option ${y.year===data.year?'selected':''}>${e(y.year)}</option>`).join('')}</select></label></form></div>
     ${tiles(data)}
-    ${yearChart(data)}
-    <section class="panel map-panel"><div>${bubbleMap(tracks,{value:track=>track.races,label:t.whereRaced,href:trackHref,
-      tip:track=>`${track.city || track.name}: ${t.raceCount(count(track.races))}, ${t.dayCount(count(track.meetings))}`})}</div>
-      <div><h2>${e(t.whereRaced)}</h2>${trackRanking(tracks,track=>track.races,track=>t.dayCount(count(track.meetings)))}
-      ${elsewhere ? `<p>${e(t.localElsewhere(count(elsewhere)))}</p>` : ''}</div></section>
     <div class="chart-grid">
+    ${yearChart(data)}
       ${donut(t.raceTypesTitle,data.types,TYPES,t.raceTypes)}
       ${donut(t.breedsTitle,data.breeds,BREEDS,t.breedGroups)}
+    <section class="panel map-panel"><div>${bubbleMap(tracks,{value:track=>track.races,label:t.whereRaced,href:trackHref,
+      tip:track=>`${track.city || track.name}: ${t.raceCount(count(track.races))}, ${t.dayCount(count(track.meetings))}`})}</div>
+      <div><h2>${e(t.whereRaced)}</h2>${trackRanking(tracks,track=>track.races,track=>t.dayCount(count(track.meetings)))}</div></section>
       ${monthColumns(data)}
       ${bars(t.byWeekday,data.weekdays.map((n,i)=>[weekday(i),n]),sum)}
       ${bars(t.byDistance,t.distanceBands.map((label,i)=>[label,data.distances[i] || 0]),sum)}
       ${bars(t.byStart,Object.entries({...t.forms,other:t.otherStart}).map(([key,label])=>[label,data.forms[key] || 0]).filter(([,n])=>n),sum,
         data.disciplines.monte ? `${t.monte} ${share(data.disciplines.monte,sum)}` : '')}
-    </div>
-    ${pace(data)}</section>`;
+      ${pace(data)}
+    </div></section>`;
 }
 
 const plotted = track => track && projectTrack(track.coordinates);
@@ -168,8 +162,7 @@ export function journeySection(data, role) {
       ${bubbleMap(data.tracks,{value:track=>track.starts,label:t.racedAt,href:trackHref,tip,named:12,overlay:role === 'horse' ? routeOverlay() : ''})}</div>
       <div><h2>${e(t.racedAt)}</h2>${trackRanking(data.tracks,track=>track.starts,track=>t.winCount(count(track.wins)),12)}</div></div>
     <section class="panel"><h2>${e(t.yearByYear)}</h2><div class="table-scroll" tabindex="0" role="region" aria-label="${e(t.yearByYear)}"><table class="plain-table years-table"><thead><tr>${[t.statsYear,t.analyticsMetrics.starts,t.analyticsMetrics.wins,t.analyticsMetrics.rate,t.analyticsMetrics.podiums,t.analyticsMetrics.money].map((label,i)=>`<th scope="col"${i?' class="numeric"':''}>${e(label)}</th>`).join('')}</tr></thead>
-      <tbody>${[...data.years].reverse().map(y=>`<tr><th scope="row">${e(y.year)}</th><td class="numeric with-bar"><i class="bar" ${size(y.starts/max)}></i>${e(count(y.starts))}</td><td class="numeric">${e(count(y.wins))}</td><td class="numeric">${e(share(y.wins,y.starts))}</td><td class="numeric">${e(count(y.podiums))}</td><td class="numeric">${e(format('money',y.money))}</td></tr>`).join('')}</tbody></table></div>
-      <p>${e(t.journeyScope)}</p></section></section>`;
+      <tbody>${[...data.years].reverse().map(y=>`<tr><th scope="row">${e(y.year)}</th><td class="numeric with-bar"><i class="bar" ${size(y.starts/max)}></i>${e(count(y.starts))}</td><td class="numeric">${e(count(y.wins))}</td><td class="numeric">${e(share(y.wins,y.starts))}</td><td class="numeric">${e(count(y.podiums))}</td><td class="numeric">${e(format('money',y.money))}</td></tr>`).join('')}</tbody></table></div></section></section>`;
 }
 
 /** Step a horse through its tracks in order. Reduced motion only removes the easing, not the control. */

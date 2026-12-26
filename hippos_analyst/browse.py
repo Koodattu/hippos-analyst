@@ -486,6 +486,24 @@ def activity_summary(archive, role, identity, today, names):
     return summary, person
 
 
+def related_horses(archive, params, role, identity, today, offset, query, limit, total):
+    """Horses one person has driven or trained, with their starts together.
+
+    Busy people have over ten thousand starts, so this never reads the stored runner records."""
+    source = visible(archive) + f""", filtered AS (SELECT v.horse_id AS id,h.name,count(*) AS entries,
+        coalesce(sum(result_win),0) AS wins,
+        max(CASE WHEN v.date<? OR result_known THEN v.date END) AS last_date,
+        min(CASE WHEN v.date>=? AND NOT result_known THEN v.date END) AS next_date
+        FROM visible v JOIN horses h ON h.id=v.horse_id
+        WHERE {activity_condition(archive.db, role)} AND instr(fold(h.name),?)>0 GROUP BY v.horse_id)"""
+    columns = {'name': 'fold(name) COLLATE FINNISH', 'entries': 'entries', 'wins': 'wins',
+               'last_date': 'last_date', 'next_date': 'next_date'}
+    result = page(archive.db, source, [today, today, identity, query.casefold()],
+                  order_by(params, columns, 'fold(name) COLLATE FINNISH,id'), offset, limit, total)
+    result['rows'] = described(archive, result['rows'], today)
+    return result
+
+
 def activity(archive, params, limit=30):
     prepare(archive)
     offset, query, today = options(params)
@@ -499,11 +517,13 @@ def activity(archive, params, limit=30):
     summary, person = activity_summary(archive, role, identity, today, names)
     compact = packing.enabled(archive.db)
     source, args = visible(archive, rowids=compact), []
+    # Packed storage has the labels at hand. Reading them from every record takes seconds for busy people.
+    driver, trainer = (('v.driver_id', 'v.driver_label'), ('v.trainer_id', 'v.trainer_label')) if compact else (
+        (packing.identity(archive.db, name, 'v.'), f"json_extract(v.data,'$.{name}Name')") for name in PERSON_ROLES)
     condition = activity_condition(archive.db, role)
     source += f""", scoped AS (SELECT v.*,m.city,m.data AS meeting_data,
-        r.data AS race_data,json_extract(v.data,'$.horseName') AS horse_name,
-        person_name(CAST(json_extract(v.data,'$.driverId') AS TEXT),json_extract(v.data,'$.driverName')) AS driver_name,
-        person_name(CAST(json_extract(v.data,'$.trainerId') AS TEXT),json_extract(v.data,'$.trainerName')) AS trainer_name,
+        r.data AS race_data,(SELECT name FROM horses WHERE id=v.horse_id) AS horse_name,
+        person_name({','.join(driver)}) AS driver_name,person_name({','.join(trainer)}) AS trainer_name,
         json_extract(v.data,'$.distance') AS distance,
         result_known AS has_result,
         (v.date>=? AND NOT result_known) AS upcoming
@@ -514,16 +534,10 @@ def activity(archive, params, limit=30):
     if period not in ('upcoming', 'history', 'horses'):
         raise ValueError('Invalid period')
     total = None if query or params.get('track') or params.get('before') else (
-        summary['horses'] if period == 'horses' else summary['upcoming'] if period == 'upcoming'
-        else summary['entries']-summary['upcoming'])
+        summary['upcoming'] if period == 'upcoming' else summary['entries']-summary['upcoming'])
     if period == 'horses':
-        source += """, filtered AS (SELECT horse_id AS id,max(horse_name) AS name,count(*) AS entries,
-            max(CASE WHEN date<? OR result_known THEN date END) AS last_date,
-            min(CASE WHEN upcoming THEN date END) AS next_date FROM scoped
-            WHERE instr(fold(horse_name),?)>0 GROUP BY horse_id)"""
-        args += [today, query.casefold()]
-        columns = {'name': 'fold(name) COLLATE FINNISH', 'entries': 'entries', 'last_date': 'last_date', 'next_date': 'next_date'}
-        result = page(archive.db, source, args, order_by(params, columns, 'fold(name) COLLATE FINNISH,id'), offset, limit, total)
+        result = related_horses(archive, params, role, identity, today, offset, query, limit,
+                                None if query else summary['horses'])
     else:
         source += ', filtered AS (SELECT * FROM scoped WHERE upcoming=?'
         args.append(int(period == 'upcoming'))
