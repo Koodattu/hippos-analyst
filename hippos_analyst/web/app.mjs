@@ -104,8 +104,8 @@ const pageSource = fetched => `<footer class="page-source">${freshness(fetched)}
 function profileHead(picture, title, detail, career, actions = '', facts = '') {
   const known = career?.starts;
   const stats = known ? ['starts','wins','rate','podiums','money'].map(key=>[key,format(['rate','money'].includes(key)?key:'count',career[key])]) : [];
-  return `<header class="profile-head">${picture}<div class="profile-title"><h1 tabindex="-1">${e(title)}</h1><p>${detail}</p></div>
-    ${stats.length ? careerStats(stats) : ''}${facts}${actions ? `<div class="profile-actions">${actions}</div>` : ''}</header><div id="save-feedback" role="status"></div>`;
+  return `<header class="profile-head"><div class="profile-main">${picture}<div class="profile-title"><h1 tabindex="-1">${e(title)}</h1><p>${detail}</p></div>
+    ${stats.length ? careerStats(stats) : ''}</div><div class="profile-side">${facts}${actions ? `<div class="profile-actions">${actions}</div>` : ''}</div></header><div id="save-feedback" role="status"></div>`;
 }
 
 const careerStats = facts => `<dl class="career">${facts.map(([key,value])=>`<div data-tip="${e(t.columnTips[key] || '')}"><dt>${e(t.analyticsMetrics[key])}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>`;

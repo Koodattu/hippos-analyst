@@ -622,7 +622,13 @@ vuodet**, with a map, totals per track and year, and playback of a horse's start
   has a surface of its own. Menus, the search and tips float above the page.
 - **The front page draws its lists like tables.** It has no tables to hold it
   together, so each group is a `.list-card`: a header strip, thin lines between rows
-  and nothing boxed inside. The headings above the cards stay on the page.
+  and nothing boxed inside. The headings above the cards stay on the page. Every strip
+  and row is one `--row` high and the columns are equal, so cards side by side keep
+  their lines level.
+- **Few sightlines.** Content starts on an edge something else already uses. Pages split
+  into halves or quarters with a 40px gap, and figures above a split use the same
+  quarters. The top bar lines up with the page, a profile's figures sit under its name,
+  and the two sides of the calendar start their headings, tabs and lists level.
 - **Three steps of cobalt.** `--accent-soft` can be pressed (buttons, race
   numbers), `--accent-mid` is under the pointer and solid `--accent` is chosen. A
   name or link rests without a fill and takes the first step under the pointer. A
