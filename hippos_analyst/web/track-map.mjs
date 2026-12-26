@@ -124,8 +124,7 @@ export function trackMap(tracks, returnTo) {
     <summary>${e(t.mapToggle)}</summary>
     <svg class="finland-map"  viewBox="0 8 512 834" role="group" aria-labelledby="track-map-heading">
       <path class="finland-outline" d="${outlinePath()}" aria-hidden="true"/>
-      ${markers.map(point => `<a class="track-map-marker" href="${e(route('track',{id:point.id,returnTo}))}" aria-label="${e(t.mapTrackLabel(point.label,point.name))}">
-          <title>${e(point.label)} · ${e(point.name)}</title>
+      ${markers.map(point => `<a class="track-map-marker" data-tip="${e(point.label)} · ${e(point.name)}" href="${e(route('track',{id:point.id,returnTo}))}" aria-label="${e(t.mapTrackLabel(point.label,point.name))}">
           <circle class="track-map-hit" cx="${point.x}" cy="${point.y}" r="9"/>
           <circle class="track-map-dot" cx="${point.x}" cy="${point.y}" r="4"/>
           ${markerLabel(point)}

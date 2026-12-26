@@ -13,7 +13,7 @@ export function searchResults({horses, people, tracks}, returnTo) {
   const groups = [
     [t.horses, horses.map(h => row('horse',{id:h.id},avatar('horse',h.id,h.name),h.name,[t.breeds[h.breed] || h.breed, h.age && t.yearsOld(h.age)].filter(Boolean).join(' · ')))],
     [t.people, people.map(p => row(['owner','breeder'].includes(p.role) ? 'party' : 'person',{role:p.role,id:p.id},avatar(p.role,p.id,p.name),p.name || t.unnamedPerson(p.id),roleText(p.roles || [p.role])))],
-    [t.tracks, tracks.map(([code,name]) => row('track',{id:`hippos-${code}`},`<span class="avatar">${icon('pin')}</span>`,name,''))],
+    [t.tracks, tracks.map(([code,name]) => row('track',{id:`hippos-${code}`},avatar('track',code,name),name,''))],
   ].filter(([,rows]) => rows.length);
   return groups.length ? groups.map(([title,rows]) => `<section><h2>${e(title)}</h2><ul>${rows.join('')}</ul></section>`).join('')
     : `<p class="muted">${e(t.noMatches)}</p>`;

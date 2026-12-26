@@ -8,6 +8,7 @@ from . import api, directory_index, packing
 
 # One Hippos person ID covers both roles.
 PERSON_ROLES = ('driver', 'trainer')
+SCORES = ('starts', 'wins', 'rate', 'money')
 
 
 def numeric(value):
@@ -240,6 +241,12 @@ def name_key(value):
     return (value or '').casefold().translate(FINNISH_ORDER)
 
 
+def scored(archive, today, role):
+    # The leaderboards import this module for its name order.
+    from . import analytics
+    return analytics.totals(archive, today, role)
+
+
 def directory_records(archive, kind, today):
     # Each server has its own cache. A successful observation commits with its request ID;
     # the token is read inside the same transaction as the records it identifies.
@@ -261,12 +268,18 @@ def directory_records(archive, kind, today):
             FROM horses h LEFT JOIN directory_activity a ON a.role='horse' AND a.id=h.id
             LEFT JOIN horse_profiles p ON p.horse_id=h.id""", {'today':today})
         records = [dict(row) for row in rows]
+        totals = scored(archive, today, 'horse')
+        for row in records:
+            row.update({key: totals.get(row['id'], {}).get(key) for key in SCORES})
     else:
         rows = archive.db.execute(f"""SELECT a.id,a.role,a.name,a.horses,a.entries,{dates},a.fetched_at
             FROM directory_activity a WHERE a.role IN ('driver','trainer')""", {'today':today})
         records = [dict(row) for row in rows]
+        totals = {role: scored(archive, today, role) for role in PERSON_ROLES}
+        for row in records:
+            row.update({key: totals[row['role']].get(row['id'], {}).get(key) for key in SCORES})
         records.extend(dict(row) for row in archive.db.execute("""SELECT party_key AS id,role,label AS name,
-            count(*) AS horses,NULL AS entries,NULL AS last_date,NULL AS next_date,max(p.fetched_at) AS fetched_at
+            count(*) AS horses,NULL AS entries,NULL AS starts,NULL AS wins,NULL AS rate,NULL AS money,NULL AS last_date,NULL AS next_date,max(p.fetched_at) AS fetched_at
             FROM horse_parties r JOIN horse_profiles p ON p.horse_id=r.horse_id GROUP BY role,party_key,label"""))
     if kind == 'people':
         names = archive.person_names()
@@ -304,7 +317,7 @@ def person_records(archive, today):
                   'last_date': max((row['last_date'] for row in rows if row['last_date']), default=None),
                   'next_date': min((row['next_date'] for row in rows if row['next_date']), default=None)}
         for role in PERSON_ROLES:
-            for total in ('entries', 'horses'):
+            for total in ('entries', 'horses', *SCORES):
                 record[f'{role}_{total}'] = entries[role][total] if role in entries else None
         merged.append((record, tuple('\n'.join(names) for names in zip(*(terms for _, terms in parts)))))
     merged.sort(key=lambda item: (name_key(item[0]['name']), item[0]['role'], item[0]['id']))
@@ -346,10 +359,10 @@ def directory(archive, kind, params):
             ages[key] = int(params[key])
             if not 0 <= ages[key] <= 60:
                 raise ValueError('Invalid age')
-    columns = ('name','breed','age','gender','entries','last_date','next_date') if kind=='horses' else ('name','role','horses','entries','last_date','next_date')
+    columns = ('name','breed','age','gender','entries',*SCORES,'last_date','next_date') if kind=='horses' else ('name','role','horses','entries',*SCORES,'last_date','next_date')
     combined = kind == 'people' and role == 'all'
     if combined:
-        columns += ('driver_entries','trainer_entries')
+        columns += tuple(f'{role}_{total}' for role in PERSON_ROLES for total in ('entries',*SCORES))
     sort = params.get('sort','')
     direction = params.get('dir') or 'asc'
     if sort and sort not in columns or direction not in ('asc','desc'):
@@ -361,7 +374,8 @@ def directory(archive, kind, params):
 
     def matches(row):
         if kind=='horses':
-            if any(params.get(key) and params[key] != row[key] for key in ('breed','gender')):
+            # One breed can have several codes, by the country it comes from.
+            if any(params.get(key) and row[key] not in params[key].split(',') for key in ('breed','gender')):
                 return False
             if ages and row['age'] is None:
                 return False
@@ -375,14 +389,52 @@ def directory(archive, kind, params):
     if sort:
         present = [row for row in rows if row[sort] is not None]
         missing = [row for row in rows if row[sort] is None]
+        if sort == 'next_date':
+            # Many run on the same day. Start with those that have earned the most.
+            present.sort(key=lambda row:-(row['money'] or 0))
         present.sort(key=lambda row:name_key(row[sort]) if isinstance(row[sort],str) else row[sort], reverse=direction=='desc')
         rows = present+missing
     total = len(rows)
     offset = min(offset,max(0,(total-1)//30*30))
-    result = {'rows':rows[offset:offset+30],'total':total,'offset':offset,'limit':30}
+    result = {'rows':with_starts(archive,kind,rows[offset:offset+30],combined,today),'total':total,'offset':offset,'limit':30}
     if kind=='horses':
         result['breeds'] = breeds
     return result
+
+
+def described(archive, horses, today):
+    """Add what the horse list knows to related horses."""
+    wanted = {horse['id'] for horse in horses}
+    known = {row['id']: row for row in directory_records(archive, 'horses', today)[0] if row['id'] in wanted}
+    return [{**known.get(horse['id'], {}), **horse} for horse in horses]
+
+
+def with_starts(archive, kind, rows, combined, today):
+    """Add the latest five results and the next start to one page of the cached records."""
+    def subject(row):
+        if kind == 'horses':
+            return 'horse', row['id']
+        if row['role'] in PERSON_ROLES:
+            return 'person' if combined else row['role'], row['id']
+        return None
+
+    wanted = {}
+    for role, identity in filter(None, map(subject, rows)):
+        wanted.setdefault(role, []).append(identity)
+    profiles = {(p['role'], p['id']): p for p in followed_activity(archive, wanted, today)}
+    shown = []
+    for row in rows:
+        profile = profiles.get(subject(row), {'upcoming': [], 'recent': []})
+        following = next((s for s in profile['upcoming'] if not s['canceled'] and not s['data'].get('absent')), None)
+        shown.append({**row, 'next': brief(following) if following else None,
+                      'recent': [brief(s) for s in profile['recent']]})
+    return shown
+
+
+def brief(start):
+    return {**{key: start[key] for key in ('date','track','race_number','time','venue')},
+            'data': {key: start['data'][key] for key in ('horseName','driverName','distance',
+        'placing','absent','disqualifiedCode','shortKilometerTime','kilometerTime') if key in start['data']}}
 
 
 def activity_condition(db, role):
@@ -500,7 +552,9 @@ def activity(archive, params, limit=30):
             for key in ('data', 'meeting_data', 'race_data'):
                 row[key] = json.loads(row[key])
             row['data'] = names.entry(row['data'])
+    career = scored(archive, today, role).get(identity, {})
     return {**result, 'period': period, 'summary': summary, 'person': person,
+            'career': {key: career.get(key) for key in (*SCORES, 'podiums')},
             'photo': archive.photo(role, identity)}
 
 
@@ -509,7 +563,7 @@ def preview(archive, params):
     kind = params.get('kind', 'horse')
     if kind in ('owner', 'breeder'):
         result = archive.party(kind, identity)
-        result['horses'] = result['horses'][:5]
+        result['horses'] = described(archive, result['horses'][:5], options(params)[2])
         return result
     if kind in ('driver', 'trainer'):
         return activity(archive, {**params, 'role': kind}, limit=5)

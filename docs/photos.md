@@ -1,8 +1,9 @@
 # Horse and people photos
 
 Implemented 25 October 2026. Horse, driver and trainer profiles and expanded rows
-show locally stored photos, with photographer, licence and expandable source
-details. Images retain their framing. Missing photos have a quiet profile
+show locally stored photos. The files keep their framing; the page fills a frame
+with the part where the face usually is. Only the profile shows the photographer,
+licence and expandable source details, and a row links to that profile. Missing photos have a quiet profile
 placeholder; missing preview photos are omitted. A failed image load shows a
 translated fallback without removing the credit.
 

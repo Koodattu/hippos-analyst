@@ -12,6 +12,11 @@ FIELDS = ('trackNumber', 'trackShortname', 'trackName', 'trackCity', 'trackType'
           'formattedTrackName', 'latitude', 'longitude', 'finnishTrack')
 
 
+# Small square crops for lists. Photos without an open licence are only shown as published.
+THUMBS = {code: facts['image']['path'].replace('/images/', '/images/thumbs/')
+          for code, facts in FACTS.items() if facts.get('image', {}).get('license_url')}
+
+
 def identity(code):
     return 'hippos-' + api.identifier(code)
 

@@ -132,9 +132,13 @@ export function podiumPlace(entry) {
   return match ? Number(match[1]) : null;
 }
 
+// Nobody looks for the fewest wins first.
+const biggestFirst = new Set(['starts','wins','rate','money','driver_wins','trainer_wins','horses','entries','prize']);
+
 export function nextSort(params, key) {
-  if (params.sort !== key) return { sort: key, dir: 'asc' };
-  return params.dir === 'desc' ? { sort: '', dir: '' } : { sort: key, dir: 'desc' };
+  const [first, second] = biggestFirst.has(key) ? ['desc','asc'] : ['asc','desc'];
+  if (params.sort !== key) return { sort: key, dir: first };
+  return params.dir === second ? { sort: '', dir: '' } : { sort: key, dir: second };
 }
 
 export function numericValue(value) {

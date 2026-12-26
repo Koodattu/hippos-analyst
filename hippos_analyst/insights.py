@@ -199,34 +199,39 @@ def journey(archive, params):
 RACE_KEYS = ('plannedTime', 'monte', 'startType')
 
 
+def race_winners(archive, day, track, names):
+    winners = []
+    for data, in archive.db.execute(f"""SELECT e.data FROM entries e JOIN report_fields p
+            ON (p.date,p.track,p.number)=(e.date,e.track,e.race_number)
+            WHERE e.date=? AND e.track=? AND p.competitive=1 AND e.placing IN ('1','1=')
+            AND result_win(e.absent,e.placing,{dq_column(archive.db)})
+            ORDER BY CAST(e.race_number AS INTEGER)""", (day, track)):
+        entry = names.entry(json.loads(data))
+        winners.append({k: entry.get(k) for k in ('startNumber', 'programNumber', 'horseId', 'horseName', 'driverId',
+            'driverName', 'placing', 'kilometerTime', 'shortKilometerTime', 'winOdds')})
+    return winners
+
+
 def front_page(archive, params):
     """Next meetings with their races, the latest winners and this year's leaders."""
     today = api.iso_date(params['today'])
     end = (date.fromisoformat(today) + timedelta(days=14)).isoformat()
+    names = archive.person_names(scoped=True)
     upcoming = []
     for row in archive.meeting_rows(today, end)[:12]:
         # Full race facts are shown for the first racing day only.
         first = not upcoming or upcoming[0]['date'] == row['date']
         record = archive.meeting_record(row, compact=not first)
-        races = [{**{k: r.get(k) for k in ('number', 'breed', 'start_form', 'distance', 'entry_count', 'has_results')},
+        won = {w['startNumber']: w for w in race_winners(archive, row['date'], row['track'], names)} if first else {}
+        races = [{'winner': won.get(r['number']), **{k: r.get(k) for k in ('number', 'breed', 'start_form', 'distance', 'entry_count', 'has_results')},
                   'data': {k: r['data'].get(k) for k in RACE_KEYS}} for r in record['races']] if first else []
         upcoming.append({**{k: record[k] for k in ('date', 'track', 'track_id', 'name', 'city', 'start_time', 'canceled', 'race_count')},
                          'venue': record['data'].get('formattedTrackName'), 'races': races})
-    names = archive.person_names(scoped=True)
     results = []
-    # Enough for one row of cards, however many tracks raced on the last day.
     latest = archive.db.execute("""SELECT DISTINCT date,track FROM report_fields
         WHERE competitive=1 AND has_results=1 AND date<=? ORDER BY date DESC,track LIMIT 3""", (today,)).fetchall()
     for row in (row for day, track in latest for row in archive.meeting_rows(day, day, track)):
-        winners = []
-        for data, in archive.db.execute(f"""SELECT e.data FROM entries e JOIN report_fields p
-                ON (p.date,p.track,p.number)=(e.date,e.track,e.race_number)
-                WHERE e.date=? AND e.track=? AND p.competitive=1 AND e.placing IN ('1','1=')
-                AND result_win(e.absent,e.placing,{dq_column(archive.db)})
-                ORDER BY CAST(e.race_number AS INTEGER)""", (row['date'], row['track'])):
-            entry = names.entry(json.loads(data))
-            winners.append({k: entry.get(k) for k in ('startNumber', 'programNumber', 'horseId', 'horseName', 'driverId',
-                'driverName', 'placing', 'kilometerTime', 'shortKilometerTime', 'winOdds')})
+        winners = race_winners(archive, row['date'], row['track'], names)
         if winners:
             data = json.loads(row['data'])
             results.append({'date': row['date'], 'track': row['track'], 'name': row['name'],
@@ -235,5 +240,4 @@ def front_page(archive, params):
     for role in analytics.ROLES:
         board = analytics.leaderboard(archive, {'today': today, 'role': role, 'metric': 'wins', 'period': 'year'})
         leaders[role] = [{k: r[k] for k in ('id', 'name', 'rank', 'wins', 'starts')} for r in board['rows'][:5]]
-    lead = tracks.FACTS.get(upcoming[0]['track'], {}).get('image') if upcoming else None
-    return {'meetings': upcoming, 'results': results, 'leaders': leaders, 'image': lead}
+    return {'meetings': upcoming, 'results': results, 'leaders': leaders}

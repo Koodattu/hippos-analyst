@@ -8,6 +8,7 @@ function external(url, host) {
   } catch { return ''; }
 }
 
+// Lists and previews show the picture only. The profile itself also says where it comes from.
 export function photoFigure(photo, name, compact = false) {
   if (!photo || !/^\/media\/[a-f0-9]{64}\.jpg$/.test(photo.url)) {
     return compact ? '' : `<div class="photo-placeholder">${e(t.noPhoto)}</div>`;
@@ -18,9 +19,9 @@ export function photoFigure(photo, name, compact = false) {
   if (!source || (!hippos && !licence)) return compact ? '' : `<div class="photo-placeholder">${e(t.noPhoto)}</div>`;
   return `<figure class="profile-photo${compact ? ' compact-photo' : ''}">
     <div class="photo-frame"><img src="${e(photo.url)}" alt="${e(t.photoOf(name))}" width="${Number(photo.width)||640}" height="${Number(photo.height)||480}" decoding="async" ${compact ? 'loading="lazy"' : ''}><span class="photo-error" hidden>${e(t.photoUnavailable)}</span></div>
-    <figcaption>${hippos ? e(t.photoHippos) : `${e(t.photoCredit(photo.author))} · <a href="${e(licence)}" target="_blank" rel="noreferrer">${e(photo.license)}</a>`}
-      <details><summary>${e(t.photoDetails)}</summary><a href="${e(source)}" target="_blank" rel="noreferrer">${e(photo.title)}</a>${hippos ? `<p>${e(t.photoHipposRights)}</p>` : ''}${photo.attribution ? `<p>${e(photo.attribution)}</p>` : ''}${photo.credit ? `<p>${e(photo.credit)}</p>` : ''}${photo.description ? `<p>${e(photo.description)}</p>` : ''}<p>${e(photo.thumbnail ? t.photoThumbnail : t.photoOriginal)}</p></details>
-    </figcaption></figure>`;
+    ${compact ? '' : `<figcaption>${hippos ? '' : `${e(t.photoCredit(photo.author))} · <a href="${e(licence)}" target="_blank" rel="noreferrer">${e(photo.license)}</a>`}
+      <details><summary>${e(t.photoDetails)}</summary><a href="${e(source)}" target="_blank" rel="noreferrer">${e(photo.title || t.photoHippos)}</a>${hippos ? `<p>${e(t.photoHippos)}. ${e(t.photoHipposRights)}</p>` : ''}${photo.attribution ? `<p>${e(photo.attribution)}</p>` : ''}${photo.credit ? `<p>${e(photo.credit)}</p>` : ''}${photo.description ? `<p>${e(photo.description)}</p>` : ''}${photo.thumbnail ? `<p>${e(t.photoThumbnail)}</p>` : ''}</details>
+    </figcaption>`}</figure>`;
 }
 
 // Portraits arrive beside each list. Keep them, so rows repeated elsewhere have theirs too.
@@ -29,6 +30,7 @@ export function rememberFaces(avatars = {}) {
   for (const [kind, people] of Object.entries(avatars))
     for (const [id, face] of Object.entries(people)) faces.set(`${kind}:${id}`, face);
 }
+export const trackTitle = code => faces.get(`track:${code}`)?.name || code;
 
 // Without a photo a horse keeps its own registered coat colour.
 export function coatTone(colour = '') {
@@ -46,9 +48,9 @@ export function initials(name) {
 
 export function avatar(kind, id, name, cls = '') {
   const face = faces.get(`${kind}:${id}`) || {};
-  const photo = /^\/media\/[a-f0-9]{64}\.jpg$/.test(face.photo) ? face.photo : '';
+  const photo = /^\/(media\/[a-f0-9]{64}|images\/thumbs\/[\w-]+)\.jpg$/.test(face.photo) ? face.photo : '';
   const tone = kind === 'horse' ? coatTone(face.coat) : '';
-  return `<span class="avatar ${kind === 'horse' ? 'horse' : 'person'} ${tone ? `coat-${tone}` : ''} ${cls}" aria-hidden="true">${e(initials(name))}${photo
+  return `<span class="avatar ${['horse','track'].includes(kind) ? kind : 'person'} ${tone ? `coat-${tone}` : ''} ${cls}" aria-hidden="true">${e(initials(name))}${photo
     ? `<img src="${e(photo)}" alt="" width="40" height="40" loading="lazy" decoding="async">` : ''}</span>`;
 }
 

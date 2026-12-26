@@ -1,6 +1,7 @@
 import { escapeHtml as e, resultText, returnContext, route } from './model.mjs';
 import { fi as t } from './locales/fi.mjs';
 import { icon, link, dateText, format } from './ui.mjs';
+import { avatar } from './photos.mjs';
 import { bubbleMap, projectTrack } from './track-map.mjs';
 
 // Series keep one colour in every chart, whatever their rank.
@@ -113,7 +114,7 @@ function pace(data) {
 
 function trackRanking(tracks, value, detail, limit = 10) {
   const max = Math.max(1,...tracks.map(value));
-  const row = track => `<li>${link('track',{id:track.id,returnTo:returnContext(location.hash)},`<span>${e(track.city || track.name)}${track.city && track.name !== track.city ? `<small>${e(track.name)}</small>` : ''}</span><i class="bar" ${size(value(track)/max)}></i><b>${e(count(value(track)))}</b><small>${e(detail(track))}</small>`)}</li>`;
+  const row = track => `<li>${link('track',{id:track.id,returnTo:returnContext(location.hash)},`${avatar('track',track.code,track.name,'small')}<span>${e(track.city || track.name)}${track.city && track.name !== track.city ? `<small>${e(track.name)}</small>` : ''}</span><i class="bar" ${size(value(track)/max)}></i><b>${e(count(value(track)))}</b><small>${e(detail(track))}</small>`)}</li>`;
   return `<ol class="track-ranking">${tracks.slice(0,limit).map(row).join('')}</ol>${tracks.length > limit
     ? `<details><summary>${e(t.showAllTracks(tracks.length))}</summary><ol class="track-ranking">${tracks.slice(limit).map(row).join('')}</ol></details>` : ''}`;
 }

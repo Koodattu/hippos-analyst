@@ -1,3 +1,4 @@
+import { entity, formChips } from '../hippos_analyst/web/ui.mjs';
 import { coverageReport, predictionReport, study, liveComparison } from '../hippos_analyst/web/reports.mjs';
 import { loadSaved, toggleSaved, loadPeople, togglePerson, followedQuery } from '../hippos_analyst/web/saved.mjs';
 import { personReference, personReturnRoute, returnContext, sameView } from '../hippos_analyst/web/model.mjs';
@@ -421,6 +422,9 @@ test('headers cycle ascending, descending, default and switching columns restart
   assert.deepEqual(desc,{sort:'name',dir:'desc'});
   assert.deepEqual(nextSort(desc,'name'),{sort:'',dir:''});
   assert.deepEqual(nextSort(desc,'placing'),{sort:'placing',dir:'asc'});
+  assert.deepEqual(nextSort({},'wins'),{sort:'wins',dir:'desc'});
+  assert.deepEqual(nextSort({sort:'wins',dir:'desc'},'wins'),{sort:'wins',dir:'asc'});
+  assert.deepEqual(nextSort({sort:'wins',dir:'asc'},'wins'),{sort:'',dir:''});
 });
 
 test('table sorting uses numbers, preserves ties and leaves missing values last in both directions', () => {
@@ -482,6 +486,26 @@ test('calendar prefers a collected field still awaiting results today, respectin
   assert.deepEqual(calendarSelection(meetings,{},day), {meeting:meetings[1],number:'3'});
   assert.equal(calendarSelection(meetings,{day,course:'H',number:'1'},day).number,'1');
   assert.equal(calendarSelection(meetings,{day,course:'T',number:'2'},day).number,'2');
+});
+
+globalThis.location ??= {hash:'#/horses'};
+
+test('a name always comes with its picture and only links when the person is known', () => {
+  const html = entity('driver','7','<Aino>');
+  assert.match(html,/^<a [^>]*href="#\/person\?[^"]*id=7/);
+  assert.match(html,/class="avatar[^>]*>.*&lt;Aino&gt;/s);
+  assert.doesNotMatch(entity('driver','0','Tuntematon'),/<a /);
+});
+
+test('recent starts tell the place, the race and what a code means', () => {
+  const start = {date:'2026-11-18',track:'H',race_number:'3',venue:'Vermo',data:{placing:'1'}};
+  const html = formChips([start,{...start,data:{placing:'hpl'}},{...start,data:{absent:true}}]);
+  assert.equal(html.match(/data-tip=/g).length,3);
+  assert.match(html,/data-podium="1"/);
+  assert.match(html,/Vermo/);
+  assert.match(html,/>hpl</);
+  assert.match(html,/>Pois</);
+  assert.doesNotMatch(html,/undefined|NaN/);
 });
 
 test('driver profile return preserves a leaderboard page', () => {

@@ -166,6 +166,16 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual((len(person['recent']), len(driver['recent']), len(trainer['recent'])), (3,2,2))
         self.assertEqual(len(person['upcoming']), 1)
 
+    def test_followed_starts_come_with_pictures_and_an_empty_list_stays_empty(self):
+        self.save('runners', [self.runner])
+        with self.db:
+            self.db.execute("INSERT INTO horse_profiles VALUES(?,?,100)", (HORSE, '{"color":"rautias"}'))
+        read = lambda **params: endpoint(Archive(self.db), '/api/followed', {'today': [DAY], **params})
+        first, second = read(owner=['a' * 64], horse=[HORSE])
+        self.assertEqual(first['avatars']['horse'], {HORSE: {'coat': 'rautias'}})
+        self.assertNotIn('avatars', second)
+        self.assertEqual(read(), [])
+
     def test_followed_recent_limit_is_per_profile_and_upcoming_is_earliest_first(self):
         races = [{**self.races[0], 'startNumber':str(n), 'plannedTime':f'{10+n}:00'} for n in range(1,10)]
         self.save('races', races)

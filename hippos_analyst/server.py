@@ -35,6 +35,8 @@ for _photo in ('vermo', 'teivo', 'track-f', 'track-j', 'track-jo', 'track-k', 't
                'track-ku', 'track-l', 'track-la', 'track-m', 'track-o', 'track-p',
                'track-s', 'track-tk', 'track-to', 'track-y'):
     ASSETS[f'/images/{_photo}.jpg'] = (f'images/{_photo}.jpg', 'image/jpeg')
+for _photo in tracks.THUMBS.values():
+    ASSETS[_photo] = (_photo.lstrip('/'), 'image/jpeg')
 
 # Read from the shared values, which are minutes old anyway. Everything else is live.
 SHARED = {'/api/analytics', '/api/coverage', '/api/directory/horses', '/api/directory/people',
@@ -152,6 +154,7 @@ class Archive:
         return {"meeting_count": meeting_count, "race_count": race_count,
                 "horse_count": self.db.execute("SELECT count(*) FROM horses").fetchone()[0],
                 "first_date": span[0], "last_date": span[1], "tracks": track_names,
+                "track_photos": tracks.THUMBS,
                 "last_fetched_at": self.db.execute("SELECT max(finished_at) FROM requests WHERE outcome='ok'").fetchone()[0],
                 "pending": self.db.execute("SELECT count(*) FROM jobs WHERE status='pending'").fetchone()[0],
                 "failed": self.db.execute("SELECT count(*) FROM jobs WHERE status='failed'").fetchone()[0],
@@ -408,17 +411,32 @@ def picture_role(profile):
     return 'driver' if profile['role'] == 'person' else profile['role']
 
 
+def ancestors(parents):
+    for parent in (parents or {}).values():
+        if parent and parent.get('id'):
+            yield parent['id']
+            yield from ancestors(parent.get('parents'))
+
+
 def pictured(path, result):
     """Horses and people a list names, by role, so their portraits can travel with it."""
     if path == '/api/race':
         entries = result['entries']
         return {role: [e.get(role + 'Id') for e in entries] for role in photos.KINDS}
-    if path == '/api/activity':
+    if path == '/api/activity' or path == '/api/preview' and 'period' in result:
         rows = result['rows']
         if result['period'] == 'horses':
             return {'horse': [r['id'] for r in rows]}
         return {'horse': [r['horse_id'] for r in rows],
                 **{role: [r['data'].get(role + 'Id') for r in rows] for role in ('driver', 'trainer')}}
+    if path == '/api/preview':
+        if 'activity' not in result:
+            return {'horse': [h['id'] for h in result['horses']]}
+        rows = result['activity']['rows']
+        return {'horse': [result['horse']['id']],
+                **{role: [r['data'].get(role + 'Id') for r in rows] for role in ('driver', 'trainer')}}
+    if path == '/api/predictions/results' and result['rows']:
+        return {'horse': [h['id'] for r in result['rows'] for h in (*r['picks'], r['winner'], *r['favorites'])]}
     if path == '/api/analytics':
         return {result['role']: [r['id'] for r in result['rows']]}
     if path == '/api/directory/horses':
@@ -428,15 +446,24 @@ def pictured(path, result):
     if path == '/api/party':
         return {'horse': [h['id'] for h in result['horses']]}
     if path == '/api/horse':
-        return {'horse': [result['horse']['id'], *(h['id'] for h in result['offspring']['horses'])]}
+        return {'horse': [result['horse']['id'], *(h['id'] for h in result['offspring']['horses']),
+                          *ancestors(result.get('pedigree'))]}
     if path == '/api/home':
         winners = [w for meeting in result['results'] for w in meeting['winners']]
+        winners += [r['winner'] for meeting in result['meetings'] for r in meeting['races'] if r['winner']]
         subjects = {role: [r['id'] for r in rows] for role, rows in result['leaders'].items()}
         for role in ('horse', 'driver'):
             subjects[role] += [w[role + 'Id'] for w in winners]
         return subjects
-    if path == '/api/followed':
-        return {role: [p['id'] for p in result if picture_role(p) == role] for role in photos.KINDS}
+    if path == '/api/followed' and result:
+        subjects = {role: [] for role in photos.KINDS}
+        for profile in result:
+            starts = (*profile['upcoming'], *profile['recent'])
+            # Owners and breeders have no pictures.
+            subjects.get(picture_role(profile), []).append(profile['id'])
+            subjects['horse'] += [s['horse_id'] for s in starts]
+            subjects['driver'] += [s['data'].get('driverId') for s in starts]
+        return subjects
     return None
 
 
@@ -447,8 +474,8 @@ def endpoint(archive, path, params):
         return result
     faces = photos.avatars(archive.db, subjects)
     if path == '/api/followed':
-        for profile in result:
-            profile['avatar'] = faces.get(picture_role(profile), {}).get(profile['id'])
+        # A list has no place for shared pictures, so the first profile carries them.
+        result[0]['avatars'] = faces
     else:
         result['avatars'] = faces
     return result
@@ -509,14 +536,20 @@ def read(archive, path, params):
         browse.prepare(archive)
         ordering = browse.order_by(flat if section == 'family' else {},
                                    {'name':'fold(h.name) COLLATE FINNISH','observed':'p.fetched_at'},'h.name,h.id')
-        return archive.horse(required(params, "id"), int(params.get('offspring_offset',['0'])[0]),
-                             include_starts=section == 'full', include_family=section != 'activity', family_order=ordering)
+        result = archive.horse(required(params, "id"), int(params.get('offspring_offset',['0'])[0]),
+                               include_starts=section == 'full', include_family=section != 'activity', family_order=ordering)
+        if section == 'family' and 'today' in flat:
+            result['offspring']['horses'] = browse.described(archive, result['offspring']['horses'], api.iso_date(flat['today']))
+        return result
     if path == '/api/parties':
         return archive.parties(required(params,'role'),params.get('q',[''])[0],int(params.get('offset',['0'])[0]))
     if path == '/api/party':
         browse.prepare(archive)
         ordering = browse.order_by(flat,{'name':'fold(h.name) COLLATE FINNISH','observed':'p.fetched_at'},'h.name,h.id')
-        return archive.party(required(params,'role'),required(params,'id'),int(params.get('offset',['0'])[0]),ordering)
+        result = archive.party(required(params,'role'),required(params,'id'),int(params.get('offset',['0'])[0]),ordering)
+        if 'today' in flat:
+            result['horses'] = browse.described(archive, result['horses'], api.iso_date(flat['today']))
+        return result
     if path == '/api/people':
         return archive.people(required(params, 'role'), params.get('q', [''])[0], int(params.get('offset', ['0'])[0]))
     if path == '/api/person':
@@ -650,6 +683,8 @@ def deployment_app():
 
 class LocalServer(ThreadingMixIn, WSGIServer):
     daemon_threads = True
+    # A page asks for dozens of small pictures at once.
+    request_queue_size = 128
 
 
 def make_server(db_path, port=8765, prepare=False):

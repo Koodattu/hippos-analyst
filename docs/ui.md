@@ -1,6 +1,6 @@
 # Local UI
 
-The current interface is described in [Front page, themes and statistics](#front-page-themes-and-statistics--24-december-2026). Earlier verification entries describe their respective releases.
+The current interface is described in [Front page, themes and statistics](#front-page-themes-and-statistics--26-december-2026) and [Design rules](#design-rules). Earlier verification entries describe their respective releases.
 
 Owner/breeder name groups and linked pedigrees are implemented. The earlier
 [relationship verification](horse-relationships.md) records 62 Python and 20
@@ -580,15 +580,17 @@ Period choices cover the full archive, the current calendar year and the last
 Ranking by this percentage requires ten starts during the selected period.
 Equal metric values share a rank.
 
-## Front page, themes and statistics — 24 December 2026
+## Front page, themes and statistics — 26 December 2026
 
 The site opens on **Etusivu** (`#/home`): the next racing day with its races, the
 following meetings, starts of followed horses and people, the latest winners and
 this year's leaders. **Seuraavaksi** marks the first race of today that has no
 result and has not passed its start time. The calendar is one click away.
 
-Wide screens show every section in the header. Below 1100px a bottom bar holds
-the four main sections and **Lisää** the rest. From 1200px the calendar uses two
+The site's name in the header is the front page. **Ennusteet** and **Aineisto**
+serve people who follow the models and the collection, so they stand apart at the
+right edge without icons. Below 1100px a bottom bar holds Etusivu, Kalenteri,
+Haku, Hevoset and **Lisää**, which opens the rest within reach of a thumb. From 1200px the calendar uses two
 independently scrolling panes; at 760px and below, table rows become cards.
 
 The site follows the system's light or dark theme until the button in the header
@@ -607,3 +609,30 @@ before 2012 are dimmed, because the archive lists only a fraction of their
 meetings, and are never used as a comparison. A running year is compared with the
 same dates of the previous one. Horse, driver and trainer profiles have **Radat ja
 vuodet**, with a map, totals per track and year, and playback of a horse's starts.
+
+## Design rules
+
+- **A name comes with its picture.** `entity()` in `ui.mjs` draws every horse,
+  driver, trainer and track as a round picture and a name; `raceEntity()` does it
+  for a race at a track. Without a photo the circle has initials.
+- **Links are surfaces.** Names, cards and rows light up under the pointer.
+  Nothing is underlined.
+- **Colour has a job.** Ink and white come from number cloths, cobalt marks what
+  can be used or is chosen, and gold, silver and bronze belong to placings. The
+  green, violet and brown belong to the prediction models.
+- **A race or start number is a cloth** (`.cloth`), and a result is a chip
+  (`placeChip()`, `formChips()`).
+- **Explain on demand.** `data-tip` on any element shows a tooltip that follows
+  the pointer at once and also opens from the keyboard. Its first line is the
+  title. Do not use `title`. Touch screens have no hover, so a tip may only
+  explain what is already visible.
+- **Sources stay on the profile.** A photo's origin, the update time and the
+  limits of the data are on the page of that horse, person or track, closed by
+  default. A photo's creator and licence stay visible there.
+- **An opened row uses the whole width:** a summary beside the latest starts, and
+  for a runner the driver and trainer below them. It leaves out totals that its
+  row already shows.
+
+Career figures count competitive starts in the archive. A horse without any that
+has run pony races shows those instead; people's figures and the leaderboards
+never include pony races.

@@ -8,7 +8,7 @@
   };
   function apply(theme = saved()) {
     root.dataset.theme = ['light','dark'].includes(theme) ? theme : system.matches ? 'dark' : 'light';
-    document.querySelector('meta[name="theme-color"]').content = root.dataset.theme === 'dark' ? '#18211d' : '#ffffff';
+    document.querySelector('meta[name="theme-color"]').content = root.dataset.theme === 'dark' ? '#121a2b' : '#16233f';
   }
   system.addEventListener('change', () => apply());
   window.toggleTheme = () => {

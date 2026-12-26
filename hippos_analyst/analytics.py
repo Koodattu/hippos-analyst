@@ -41,6 +41,33 @@ def records(archive, today, period, role):
     return result
 
 
+def totals(archive, today, role):
+    """All competitive starts, wins and prize money, by horse or person. Ponies have races of their own."""
+    result = {row['id']: row for row in records(archive, today, 'all', role)[0]}
+    return {**pony_totals(archive, today), **result} if role == 'horse' else result
+
+
+def pony_totals(archive, today):
+    # Insights imports this module for its leaderboards.
+    from .insights import dq_column
+    cache, token = archive.browse_cache, (archive.version(), archive.db.total_changes, today)
+    cached = cache.get('ponies') if cache is not None else None
+    if cached and cached[0] == token:
+        return cached[1]
+    place = f'result_place(e.absent,e.placing,{dq_column(archive.db)})'
+    rows = archive.db.execute(f"""SELECT id,count(*) AS starts,sum(place IS 1) AS wins,
+            sum(coalesce(place,0) BETWEEN 1 AND 3) AS podiums,sum(prize) AS money FROM (
+            SELECT e.horse_id AS id,{place} AS place,number(e.prize) AS prize
+            FROM report_fields p JOIN races r USING(date,track,number)
+            JOIN entries e ON (e.date,e.track,e.race_number)=(p.date,p.track,p.number)
+            WHERE p.has_results=1 AND p.date<=? AND r.breed IN ('A_PONIT','B_PONIT') AND NOT coalesce(e.absent,0))
+        GROUP BY id""", (today,)).fetchall()
+    result = {row['id']: {**dict(row), 'rate': row['wins'] / row['starts']} for row in rows}
+    if cache is not None:
+        cache['ponies'] = token, result
+    return result
+
+
 def legacy_totals(db, role, start, today):
     # SQLite selects the bare name from the unique latest day with a name.
     return db.execute("""WITH totals AS (

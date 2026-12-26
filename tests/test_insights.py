@@ -111,6 +111,8 @@ class InsightTests(unittest.TestCase):
                 data = self.read('home')
                 self.assertEqual([(m['date'], [r['number'] for r in m['races']]) for m in data['meetings']],
                                  [(DAY, ['1', '2', '10'])])
+                self.assertEqual([(m['date'], [(r['number'], r['winner']['horseId']) for r in m['races'] if r['winner']])
+                                  for m in data['meetings']], [(DAY, [('1', HORSE)])])
                 self.assertEqual([[(w['startNumber'], w['horseId']) for w in m['winners']] for m in data['results']],
                                  [[('1', HORSE)], [('1', HORSE)]])
                 self.assertEqual([m['date'] for m in data['results']], [DAY, LAST_YEAR])
@@ -118,7 +120,7 @@ class InsightTests(unittest.TestCase):
 
     def test_front_page_without_any_races(self):
         data = self.read('home', today='2027-03-01')
-        self.assertEqual((data['meetings'], data['results'], data['image']), ([], [], None))
+        self.assertEqual((data['meetings'], data['results']), ([], []))
 
 
 class AvatarTests(unittest.TestCase):

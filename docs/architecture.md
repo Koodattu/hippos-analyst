@@ -122,6 +122,7 @@ both storage formats and write nothing. The distributions are kept in process
 memory for 15 minutes and rebuilt only when a newer successful request exists.
 See [prepared data and browser caching](#prepared-data-and-browser-caching).
 List responses carry an `avatars` map with a local photo path or coat colour.
+`/api/followed` returns a list, so its first profile carries the map.
 
 ## Prepared data and browser caching
 
@@ -133,6 +134,10 @@ together. Requests read that version until the next one is ready, so prepared
 values can be about five minutes old, and the statistics about 20. Races, the
 calendar, profiles and followed starts are read live. A failed round keeps the previous
 values. For the first minute after a restart, a request may still do the scan itself.
+
+Between rounds the thread reads the finished pages again every minute. Without
+that the system moved the idle values to disk overnight, and the first visitor of
+the day waited two seconds for a list that was already prepared.
 
 Browsers may reuse the prepared views for one minute, and for five more while
 they fetch a new copy, so a page reopened in that time can show values about six

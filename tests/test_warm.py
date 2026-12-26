@@ -75,6 +75,20 @@ class WarmTests(unittest.TestCase):
             shared.refresh()
         self.assertIs(shared.current, first)
 
+    def test_waiting_values_are_read_again_without_being_replaced(self):
+        self.save('runners', [self.runner_named('Eka Kuski')])
+        shared = self.prepared()
+        with patch.object(shared, 'read') as read:
+            shared.touch()
+            read.assert_not_called()
+        self.assertTrue(shared.refresh())
+        self.assertFalse(shared.refresh())
+        first = shared.current
+        with patch.object(shared, 'read', wraps=shared.read) as read:
+            shared.touch()
+        self.assertEqual([call.args[3] for call in read.call_args_list], [path for path, _ in warm.pages(DAY)])
+        self.assertIs(shared.current, first)
+
     def test_statistics_are_kept_until_they_expire_even_when_the_archive_changes(self):
         self.save('runners', [self.runner_named('Eka Kuski')])
         shared = self.prepared()

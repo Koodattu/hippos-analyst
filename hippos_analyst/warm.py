@@ -12,13 +12,18 @@ from . import insights, packing
 
 # The collector commits every few seconds. Rebuilding this often costs a few seconds of work.
 INTERVAL = 300
+# Reading the finished values between rebuilds stops the system from moving them to disk
+# while nobody visits, which made the next visitor wait for seconds.
+TOUCH = 60
 
 
 def pages(today):
     """Requests whose shared data is worth having ready."""
     month = (date.fromisoformat(today) - timedelta(days=30)).isoformat()
-    yield '/api/directory/horses', {}
-    yield '/api/directory/people', {}
+    # The orders these lists open in, which read every record.
+    yield '/api/directory/horses', {'sort': 'next_date', 'dir': 'asc'}
+    yield '/api/directory/people', {'sort': 'entries', 'dir': 'desc'}
+    yield '/api/directory/people', {'q': 'a', 'role': 'driver'}
     for role in ('horse', 'driver', 'trainer'):
         for period in ('year', 'all'):
             yield '/api/analytics', {'role': role, 'period': period}
@@ -47,14 +52,28 @@ class Warm:
 
     def run(self):
         while True:
+            started = time.monotonic()
             try:
-                self.refresh()
+                if not self.refresh():
+                    self.touch()
+                while time.monotonic() - started < INTERVAL:
+                    time.sleep(TOUCH)
+                    self.touch()
             except Exception:
                 # Requests keep the previous values; the next round tries again.
                 logging.getLogger(__name__).exception('Preparing shared data failed')
-            time.sleep(INTERVAL)
+                time.sleep(TOUCH)
+
+    def touch(self):
+        version, values = self.current
+        if self.built is None:
+            return
+        with closing(self.open_archive()) as db:
+            for path, params in pages(self.built[1]):
+                self.prepare(db, values, version, path, {'today': self.built[1], **params})
 
     def refresh(self):
+        """Replace the values if the archive or the day has changed."""
         today = datetime.now(ZoneInfo('Europe/Helsinki')).date().isoformat()
         previous = self.current[1]
         values = {}
@@ -64,7 +83,7 @@ class Warm:
         with closing(self.open_archive()) as db:
             version = packing.version(db)
             if self.built == (version, today):
-                return
+                return False
             for path, params in pages(today):
                 self.prepare(db, values, version, path, {'today': today, **params})
             # Rebuilt facts start without the totals of each year.
@@ -72,6 +91,7 @@ class Warm:
                 self.prepare(db, values, version, '/api/insights', {'today': today, 'year': year})
         self.current = version, values
         self.built = version, today
+        return True
 
     def prepare(self, db, values, version, path, params):
         db.execute('BEGIN')

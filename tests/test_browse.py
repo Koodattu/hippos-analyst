@@ -64,6 +64,44 @@ class BrowseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.read('directory/people', role='trainer', sort='driver_entries')
 
+    def test_lists_show_career_form_and_the_next_start(self):
+        race = {**self.races[0], 'startType':'TOTO', 'status':'2'}
+        self.save('races', [race])
+        self.pair()
+        later = {'date':'2099-01-02', 'startNumber':'4'}
+        self.save('calendar', [{**self.meeting, 'date':later['date']}], day=later['date'])
+        self.save('races', [{**self.races[0], **later}], day=later['date'])
+        self.save('runners', [{**self.runner, **later, 'horseId':'3'}], day=later['date'], number='4')
+        horses = self.read('directory/horses', sort='wins', dir='desc')['rows']
+        self.assertEqual((horses[0]['id'], horses[0]['starts'], horses[0]['wins'], horses[0]['rate']), (HORSE, 1, 1, 1))
+        self.assertEqual([s['data']['placing'] for s in horses[0]['recent']], ['1'])
+        self.assertIsNone(horses[0]['next'])
+        following = next(h for h in horses if h['id'] == '3')['next']
+        self.assertEqual((following['date'], following['track'], following['race_number']), ('2099-01-02', 'H', '4'))
+        person = next(r for r in self.read('directory/people')['rows'] if r['id'] == '5')
+        self.assertEqual([person[key] for key in ('driver_starts', 'driver_wins', 'trainer_starts', 'trainer_wins')], [3, 1, 2, 1])
+        self.assertEqual(self.read('directory/people', role='trainer', sort='wins', dir='desc')['rows'][0]['id'], '5')
+        career = self.read('activity', role='driver', id='5')['career']
+        self.assertEqual((career['starts'], career['wins'], career['podiums']), (3, 1, 3))
+
+    def test_ponies_show_their_own_races(self):
+        self.save('races', [{**self.races[0], 'startType':'PONI', 'eventType':'A_PONIT', 'status':'2'}])
+        self.save('runners', [{**self.runner, 'placing':'1', 'price':'100'},
+            {**self.runner, 'horseId':'2', 'programNumber':'2', 'placing':'hpl', 'disqualifiedCode':'hpl'},
+            {**self.runner, 'horseId':'3', 'programNumber':'3', 'absent':True}])
+        rows = {r['id']: r for r in self.read('directory/horses')['rows']}
+        shown = lambda identity: [rows[identity][key] for key in ('starts', 'wins', 'rate', 'money')]
+        self.assertEqual((shown(HORSE), shown('2')[:3], shown('3')), ([1, 1, 1, 100], [1, 0, 0], [None] * 4))
+        self.assertEqual(self.read('activity', role='horse', id=HORSE)['career']['wins'], 1)
+        self.assertEqual(self.read('analytics', role='horse')['rows'], [])
+
+    def test_breed_filter_accepts_several_codes(self):
+        self.field(3)
+        for identity, breed in (('1', 'A'), ('2', 'R'), ('3', 'K')):
+            self.db.execute('UPDATE horses SET breed=? WHERE id=?', (breed, identity))
+        rows = self.read('directory/horses', breed='A,R', sort='name')['rows']
+        self.assertEqual([r['id'] for r in rows], ['1', '2'])
+
     def test_profile_lists_both_roles_and_the_starts_they_share(self):
         self.pair()
         for role, results in (('driver',3), ('trainer',2)):

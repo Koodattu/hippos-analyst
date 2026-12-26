@@ -8,6 +8,9 @@ Directory thumbnails crop to fit the card. Opening a card shows the full photo,
 creator, year, source, licence and available modification details.
 These are historical photographs, not current track-condition images.
 
+`thumbs/` holds 96-pixel square crops of the Creative Commons photographs for the
+round track pictures. The track page credits the photograph they come from.
+
 | Local file | Track | Original and creator | Licence |
 | --- | --- | --- | --- |
 | `track-f.jpg` | Pilvenmäki | [Pilvenmäki race track.jpg](https://commons.wikimedia.org/wiki/File:Pilvenm%C3%A4ki_race_track.jpg), Markus Kauppinen, 2023 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |

@@ -1,5 +1,6 @@
-import { escapeHtml as e, route, calendarRaceRoute } from './model.mjs';
+import { escapeHtml as e, route, calendarRaceRoute, hasResult, kilometerTime, podiumPlace, resultText, returnContext } from './model.mjs';
 import { fi as t } from './locales/fi.mjs';
+import { avatar, trackTitle } from './photos.mjs';
 
 const paths = {
   home: '<path d="m3.5 11 8.5-7 8.5 7M6 9.5V20h12V9.5M10 20v-5.5h4V20"/>',
@@ -26,7 +27,7 @@ const paths = {
 
 export const icon = name => `<svg class="icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
 
-export const link = (name, params, label, cls = '') => `<a class="${cls}" ${cls.split(' ').includes('selected')?'aria-current="page"':''} href="${e(name === 'race' ? calendarRaceRoute(params) : route(name, params))}">${label}</a>`;
+export const link = (name, params, label, cls = '', tip = '') => `<a class="${cls}" ${tip ? `data-tip="${e(tip)}"` : ''} ${cls.split(' ').includes('selected')?'aria-current="page"':''} href="${e(name === 'race' ? calendarRaceRoute(params) : route(name, params))}">${label}</a>`;
 
 const dates = new Map();
 export function dateText(day, options = {}) {
@@ -55,3 +56,42 @@ const numbers = {
   short: new Intl.NumberFormat('fi-FI',{notation:'compact',maximumFractionDigits:1}),
 };
 export const format = (kind, value) => value == null ? t.unknown : numbers[kind].format(value);
+
+const named = (picture, name, detail) => `${picture}<span><b>${e(name)}</b>${detail ? `<small>${detail}</small>` : ''}</span>`;
+const here = () => returnContext(location.hash);
+
+// Every horse, person and track looks the same everywhere: picture, name and one link.
+// The detail is ready-made HTML.
+export function entity(kind, id, name, {returnTo, detail = '', size = 'small'} = {}) {
+  const content = named(avatar(kind,id,name,size),name,detail);
+  if (!id || String(id) === '0') return `<span class="entity">${content}</span>`;
+  const [page, params] = kind === 'horse' ? ['horse',{id}] : kind === 'track' ? ['track',{id:`hippos-${id}`}]
+    : [['owner','breeder'].includes(kind) ? 'party' : 'person',{role:kind,id}];
+  return link(page,{...params,returnTo:returnTo ?? here()},content,'entity');
+}
+
+// A race is known by its track, so it carries the track's picture.
+export const raceEntity = ({date, track, race_number}, detail, {name = trackTitle(track), returnTo} = {}) =>
+  link('race',{date,track,number:race_number,returnTo:returnTo ?? here()},named(avatar('track',track,name,'small'),name,detail),'entity');
+
+function resultTip(data) {
+  if (data.absent) return t.absentTip;
+  const code = String(data.disqualifiedCode ?? '').trim().toLowerCase();
+  return code ? t.resultCodes[code] || (code.startsWith('h') ? t.disqualified : '') : '';
+}
+
+export function placeChip(data, tip = resultTip(data)) {
+  return `<span class="place" data-podium="${podiumPlace(data) ?? ''}" ${tip ? `data-tip="${e(tip)}"` : ''}>${e(data.absent ? t.absent : resultText(data,'placing',t.unknown))}</span>`;
+}
+
+// Latest results as chips, newest first. The tooltip tells the whole start.
+export function formChips(starts, {person = false, dates = null} = {}) {
+  if (!starts.length) return `<span class="muted">${e(t.unknown)}</span>`;
+  return `<ol class="form-chips" aria-label="${e(t.recentFirst)}">${starts.map(s => {
+    const r = s.data, place = podiumPlace(r) || (hasResult(r) && /^\d+$/.test(resultText(r,'placing')) ? resultText(r,'placing') : '');
+    const facts = [place && t.placed(place), resultTip(r), hasResult(r) && kilometerTime(r,''), r.distance && `${r.distance} m`, !person && r.driverName].filter(Boolean);
+    const type = r.startType && !['TOTO','PAIKALLIS'].includes(r.startType) ? t.types[r.startType] || r.startType : '';
+    const tip = [`${dateText(s.date)} ${s.venue || trackTitle(s.track)}`, ...(person ? [r.horseName] : []), facts.join(' · '), type].filter(Boolean).join('\n');
+    return `<li>${placeChip(r,tip)}${dates ? `<small>${e(dates(s.date))}</small>` : ''}</li>`;
+  }).join('')}</ol>`;
+}
