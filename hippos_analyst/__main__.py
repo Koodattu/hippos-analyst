@@ -42,7 +42,8 @@ def parser():
     profiles.add_argument('--generations', type=int, default=2)
     profiles.add_argument('--priority', type=int, default=110)
     profiles.add_argument('--refresh', action='store_true', help='Refresh the explicitly selected horse profile')
-    commands.add_parser("status", help="Show stored counts, queue and persistent stop state")
+    status = commands.add_parser("status", help="Show stored counts, queue and persistent stop state")
+    status.add_argument("--all-failed", action="store_true", help="List every failed job awaiting review")
     commands.add_parser('audit-fields', help='List observed source field names and retention decisions; no network')
     repair = commands.add_parser('repair-results', help='Report runner parser coverage; optionally queue old fields once')
     repair.add_argument('--enqueue', action='store_true', help='Requeue old successful runner fields under the shared worker lock')
@@ -132,7 +133,7 @@ def main(argv=None):
                                         provider='toto' if args.command == 'run-toto' else 'hippos')
             return 2 if outcome in ("paused", "retry", "failed") else 0
         elif args.command == "status":
-            display(store.status(db))
+            display(store.status(db, all_failed=args.all_failed))
         elif args.command == 'audit-fields':
             display([dict(r) for r in db.execute('SELECT * FROM source_fields ORDER BY kind,name')])
         elif args.command == 'import-commons-photo':

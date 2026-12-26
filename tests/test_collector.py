@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from hippos_analyst import api, collector, store
+from hippos_analyst import api, collector, maintenance, store
 from hippos_analyst.__main__ import main
 from hippos_analyst.server import Archive
 
@@ -240,6 +240,7 @@ class CollectorTests(unittest.TestCase):
     def previous_meeting(self, early="2005-10-22"):
         # A backfill worker finishes ten healthy fields before reaching the
         # first runner list of the next historical meeting.
+        self.payloads[api.profile_path(HORSE_ID)] = {"id": HORSE_ID, "name": "Test Horse"}
         self.payloads[api.races_path(DAY, "H")] = [
             {"race": dict(RACES[0]["race"], startNumber=str(n))} for n in range(1,11)]
         for n in range(1,11):
@@ -271,6 +272,96 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.run_worker(queue="history"), "paused")
         self.assertEqual(self.calls[-1][0],second)
         self.assertTrue(store.has_blocking_failure(self.db))
+
+    def meeting_with_duplicate_fields(self, duplicates=("22", "25")):
+        numbers = ("1", "10", "2", "21", "22", "25", "3", "4")
+        self.payloads[api.races_path(DAY, "H")] = [
+            {"race": dict(RACES[0]["race"], startNumber=n)} for n in numbers]
+        for n in numbers:
+            self.payloads[api.runners_path(DAY, "H", n)] = [
+                dict(RUNNERS[0], startNumber=n)] * (2 if n in duplicates else 1)
+
+    def test_two_historical_duplicates_with_saved_meeting_peers_are_isolated(self):
+        self.clock.now += 30 * 86400
+        self.meeting_with_duplicate_fields()
+        self.assertEqual(self.run_worker(queue="history", max_requests=7), "limit")
+        self.db.close()
+        self.db = store.connect(self.path)
+        self.assertEqual(self.run_worker(queue="history"), "idle")
+        self.assertFalse(store.has_blocking_failure(self.db))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM entries").fetchone()[0], 6)
+        failed = self.db.execute("""SELECT j.path, r.outcome, r.snapshot_id FROM jobs j
+            JOIN requests r USING(path) WHERE j.status='failed' ORDER BY j.path""")
+        self.assertEqual([tuple(row) for row in failed], [
+            (api.runners_path(DAY, "H", n), "schema_error", None) for n in ("22", "25")])
+
+    def test_third_historical_duplicate_stops_even_with_saved_peers(self):
+        self.clock.now += 30 * 86400
+        self.meeting_with_duplicate_fields(("22", "25", "3"))
+        self.assertEqual(self.run_worker(queue="history"), "paused")
+        self.assertEqual(self.calls[-1][0], api.runners_path(DAY, "H", "3"))
+        self.assertTrue(store.has_blocking_failure(self.db))
+
+    def test_two_recent_duplicates_still_pause_with_saved_peers(self):
+        self.meeting_with_duplicate_fields()
+        self.assertEqual(self.run_worker(queue="history"), "paused")
+        self.assertEqual(self.calls[-1][0], api.runners_path(DAY, "H", "25"))
+        self.assertTrue(store.has_blocking_failure(self.db))
+
+    def test_scheduled_history_review_survives_restart_without_blocking_refresh(self):
+        first, second = self.previous_meeting()
+        self.payloads[second] *= 2
+        # A third pending field must wait for the backfill cooldown.
+        third = api.runners_path("2005-10-22", "H", "3")
+        self.payloads[api.races_path("2005-10-22", "H")].append(
+            {"race": dict(RACES[0]["race"], date="2005-10-22", startNumber="3")})
+        self.payloads[third] = [dict(RUNNERS[0], date="2005-10-22", startNumber="3")]
+
+        def scheduled():
+            return maintenance.run(self.db, DAY, clock=self.clock, sleep=self.clock.sleep,
+                emit=lambda _: None, fetch=lambda path: self.fetch(path) if path in self.payloads else response([]))
+
+        self.assertEqual(scheduled(), "limit")
+        self.assertFalse(store.has_blocking_failure(self.db))
+        self.assertEqual(self.calls[-1][0], second)
+        self.db.close()
+        self.db = store.connect(self.path)
+        with self.db:
+            store.enqueue(self.db, api.calendar_path(DAY), "calendar",
+                          {"date": DAY, "refresh_after": 3600}, refresh=True)
+        count = len(self.calls)
+        self.assertEqual(scheduled(), "limit")
+        self.assertEqual(self.calls[count][0], api.calendar_path(DAY))
+        self.assertNotIn(third, [p for p,_ in self.calls])
+        self.clock.now += 3601
+        self.assertEqual(scheduled(), "limit")
+        self.assertIn(third, [p for p,_ in self.calls])
+        for path in (first, second):
+            self.assertEqual(sum(p == path for p,_ in self.calls), 1)
+
+    def test_scheduled_history_still_stops_on_other_schema_errors(self):
+        first, _ = self.previous_meeting()
+        self.payloads[first].append(dict(self.payloads[first][0], absent=0))
+        result = maintenance.run(self.db, DAY, clock=self.clock, sleep=self.clock.sleep,
+            emit=lambda _: None, fetch=lambda path: self.fetch(path) if path in self.payloads else response([]))
+        self.assertEqual(result, "paused")
+        self.assertTrue(store.has_blocking_failure(self.db))
+        self.assertEqual(self.calls[-1][0], first)
+        self.assertIn("absent", store.status(self.db)["failed_jobs"][0]["last_error"])
+
+    def test_operator_can_review_more_than_twenty_isolated_jobs(self):
+        with self.db:
+            for n in range(1,23):
+                path = api.runners_path(DAY, "H", n)
+                store.enqueue(self.db, path, "runners", {"date": DAY, "track": "H", "number": str(n)})
+                self.db.execute("UPDATE jobs SET status='failed',last_error=? WHERE path=?",
+                                (store.ISOLATED_DUPLICATE_ERROR, path))
+        self.assertEqual(len(store.status(self.db)["failed_jobs"]), 20)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(main(["--db", str(self.path), "status", "--all-failed"]), 0)
+        self.assertEqual(len(json.loads(output.getvalue())["failed_jobs"]), 22)
+        self.assertFalse(store.has_blocking_failure(self.db))
 
     def test_old_peer_evidence_cannot_authorize_history_isolation(self):
         first,_ = self.previous_meeting()

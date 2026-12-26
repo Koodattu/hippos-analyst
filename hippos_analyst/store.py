@@ -363,17 +363,24 @@ def save_response(db, job, records, request_id, now):
     db.execute("UPDATE control SET consecutive_failures=0 WHERE id=1")
 
 
-def status(db):
+def history_deferred_until(db):
+    row = db.execute("SELECT value FROM maintenance_state WHERE name='history_deferred_until'").fetchone()
+    return float(row[0]) if row else 0
+
+
+def status(db, *, all_failed=False):
     from . import toto
     return {
         "toto": toto.coverage(db),
         "control": dict(db.execute("SELECT * FROM control").fetchone()),
+        "history_deferred_until": history_deferred_until(db),
         "jobs": {row[0]: row[1] for row in db.execute("SELECT status,count(*) FROM jobs GROUP BY status")},
         "counts": {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                    for table in ("meetings", "races", "entries", "horses", "snapshots", "requests", "horse_profiles", "horse_parties", "horse_parents")},
         "failed_jobs": [dict(row) for row in db.execute(
             "SELECT path,last_error,attempts,last_success FROM jobs WHERE status='failed' "
-            "ORDER BY kind='runners' AND coalesce(last_error IN (?,?),0),path LIMIT 20", ISOLATED_RUNNER_ERRORS)],
+            "ORDER BY kind='runners' AND coalesce(last_error IN (?,?),0),path LIMIT ?",
+            (*ISOLATED_RUNNER_ERRORS, -1 if all_failed else 20))],
     }
 
 

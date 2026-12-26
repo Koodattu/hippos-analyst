@@ -84,29 +84,46 @@ def isolate_runner_failures(db, emit):
         emit(f"Isolated {path} after {failures} HTTP 500 responses. Review before using retry.")
 
 
-def healthy_runner_peers(db, job, queue, now):
-    """Keep live fields strict. A first historical field may have no meeting peers yet."""
-    path = job["path"]
-    meeting = path.rsplit("/", 1)[0] + "/"
-    peers = db.execute("""SELECT path,outcome,finished_at FROM requests
-        WHERE path GLOB '/race/*/start/*' AND path!=? ORDER BY id DESC LIMIT 10""", (path,)).fetchall()
-    if any(peer["outcome"] != "ok" for peer in peers):
-        return False
-    if any(peer["path"].startswith(meeting) for peer in peers):
-        return True
-    # Only first attempts outside the rolling three-day refresh window.
-    # Ten distinct, recent successes rule out a cold start or repeated probes.
-    if queue != "history" or job["attempts"] != 0:
+def first_historical_field(job, queue, now):
+    """Only new backfill work outside the rolling three-day refresh window."""
+    if queue != "history" or job["kind"] != "runners" or job["attempts"] != 0:
         return False
     oldest_refresh = datetime.fromtimestamp(now, timezone.utc).date() - timedelta(days=3)
-    return (json.loads(job["context"])["date"] < oldest_refresh.isoformat()
+    return json.loads(job["context"])["date"] < oldest_refresh.isoformat()
+
+
+def healthy_runner_peers(db, job, historical, now):
+    """Keep live fields strict and distinguish local duplicates from wider failures."""
+    path = job["path"]
+    meeting = path.rsplit("/", 1)[0] + "/"
+    peers = db.execute("""SELECT path,outcome,finished_at,snapshot_id FROM requests
+        WHERE path GLOB '/race/*/start/*' AND path!=? ORDER BY id DESC LIMIT 10""", (path,)).fetchall()
+    errors = [peer for peer in peers if peer["outcome"] != "ok"]
+    if errors:
+        # Two rejected lists can belong to one otherwise healthy old meeting.
+        # Never count an unrelated schema error, a retry or a failed download.
+        if not historical or len(errors) != 1:
+            return False
+        prior = errors[0]
+        if prior["outcome"] != "schema_error" or not prior["path"].startswith(meeting):
+            return False
+        saved = {p["path"] for p in peers if p["path"].startswith(meeting)
+                 and p["outcome"] == "ok" and p["snapshot_id"] is not None
+                 and p["finished_at"] and now-3600 <= p["finished_at"] <= now}
+        return len(saved) >= 2 and db.execute("""SELECT 1 FROM jobs WHERE path=?
+            AND kind='runners' AND status='failed' AND attempts=1 AND last_error=?""",
+            (prior["path"],store.ISOLATED_DUPLICATE_ERROR)).fetchone() is not None
+    if any(peer["path"].startswith(meeting) for peer in peers):
+        return True
+    # Ten distinct, recent successes rule out a cold start or repeated probes.
+    return (historical
             and len({peer["path"] for peer in peers}) == 10
             and all(peer["finished_at"] and now - 3600 <= peer["finished_at"] <= now for peer in peers))
 
 
 def run(db, *, max_requests=25, delay=15, daily_budget=500,
         fetch=None, clock=time.time, sleep=time.sleep, emit=print, provider='hippos', queue='all',
-        pace_budget=False, auto_toto=False):
+        pace_budget=False, auto_toto=False, scheduled=False):
     if provider not in ('hippos', 'toto'):
         raise ValueError('Unknown collection provider')
     if queue not in ('all','refresh','profiles','history') or (provider=='toto' and queue!='all'):
@@ -251,7 +268,16 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
             # Error text is ours; response bodies (including error pages) stay out of logs.
             with db:
                 db.execute("UPDATE requests SET outcome='schema_error',finished_at=? WHERE id=?", (clock(), request_id))
-                isolated = isinstance(exc, api.DuplicateParticipant) and healthy_runner_peers(db, job, queue, now)
+                duplicate = isinstance(exc, api.DuplicateParticipant)
+                historical = duplicate and first_historical_field(job, queue, now)
+                isolated = duplicate and healthy_runner_peers(db, job, historical, now)
+                # The scheduler can suspend backfill independently. A standalone
+                # run has no other queues to serve and keeps its strict stop.
+                defer_history = scheduled and historical and not isolated
+                if defer_history:
+                    db.execute("INSERT OR REPLACE INTO maintenance_state VALUES('history_deferred_until',?)",
+                               (str(clock()+3600),))
+                    isolated = True
                 error = store.ISOLATED_DUPLICATE_ERROR if isolated else str(exc)
                 db.execute("UPDATE jobs SET status='failed',last_error=? WHERE path=?", (error, job["path"]))
                 if not isolated:
@@ -259,6 +285,9 @@ def run(db, *, max_requests=25, delay=15, daily_budget=500,
                                ("Unexpected response schema; inspect failed job before resuming",))
             if isolated:
                 emit(f"{job['path']} {error}")
+                if defer_history:
+                    emit("Historical collection deferred for one hour. Current refreshes remain scheduled.")
+                    return "idle"
                 continue
             emit(f"Stopped on schema change: {exc}")
             return "paused"

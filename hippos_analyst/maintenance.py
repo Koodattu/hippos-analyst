@@ -162,9 +162,12 @@ def run(db, today, *, max_requests=40, delay=30, daily_budget=200, pace_budget=F
     refresh = max_requests//2
     profiles = max_requests//4
     for queue, limit in [('refresh',refresh),('profiles',profiles),('history',max_requests-refresh-profiles)]:
+        if queue == 'history' and store.history_deferred_until(db) > clock():
+            continue
         emit(f'Processing {queue}: at most {limit} requests')
         result = collector.run(db,queue=queue,max_requests=limit,delay=delay,daily_budget=daily_budget,
-                               clock=clock,sleep=sleep,fetch=fetch,emit=emit,pace_budget=pace_budget,auto_toto=auto_toto)
+                               clock=clock,sleep=sleep,fetch=fetch,emit=emit,pace_budget=pace_budget,
+                               auto_toto=auto_toto,scheduled=True)
         if result not in ('idle','limit'):
             return result
     return 'limit'

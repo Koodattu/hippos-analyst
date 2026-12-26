@@ -100,14 +100,26 @@ The job stays `failed` with `HTTP 500 (isolated race, manual retry required)`.
 
 A duplicate participant number also leaves the whole field unsaved unless the
 two rows are identical normalized scratches. The collector checks every row
-before isolating the race. Any failure among the last ten requests for
-other runner lists blocks isolation. Normally a successful runner list at
-the same meeting is required in that window. The history queue can also
-isolate a first attempt older than the three-day refresh window when the
-last ten other runner requests were for ten distinct fields and all
-succeeded within the preceding hour. This covers a duplicate in the first
-field fetched at an old meeting. A second affected field in that window
-still pauses collection, as does any other schema error.
+before isolating the race. Normally the last ten requests for other runner
+lists must include a success at the same meeting and no failures.
+
+For a first attempt in the history queue older than the three-day refresh
+window, two more cases allow backfill to continue immediately.
+
+- All ten other requests succeeded for distinct fields within the past hour.
+- The only failure in that window was an isolated first-attempt duplicate
+  at the same meeting, and at least two other distinct fields there were
+  saved successfully within the past hour.
+
+When neither the normal nor additional checks pass for such a historical
+duplicate, scheduled maintenance sets that field aside and defers the
+history queue for one hour. Current refreshes, profiles and Toto remain
+eligible under their usual limits. The deadline survives restarts.
+Expiry lets other historical work continue. The rejected job stays failed.
+Standalone runs retain the stricter stop when peer evidence is insufficient.
+Other schema errors, provider refusals and operator pauses still stop the
+worker. Never clear a global stop merely to restart the process.
+
 The rejected request remains a `schema_error` in the ledger. An isolated job
 shows `Duplicate participant number (isolated race, manual retry required)`.
 Older failures without that marker still block collection until reviewed.
@@ -117,6 +129,12 @@ Missing fields remain missing and any previous observations stay intact.
 The worker log records the path and, for HTTP 500, the streak length. The `status` command and
 background JSON list up to 20 failed jobs, blocking failures first, with total
 attempts and last success. A null last success means no observation.
+Use the full list for review. A future `history_deferred_until` (Unix seconds)
+means scheduled historical work is waiting. The command sends no requests.
+
+```sh
+docker compose exec -T web python -m hippos_analyst --db /data/hippos.sqlite3 status --all-failed
+```
 
 After investigating, requeue just the affected path. For example, from the
 Compose project directory on the host, use the following commands.
