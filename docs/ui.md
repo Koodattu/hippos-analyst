@@ -620,6 +620,9 @@ vuodet**, with a map, totals per track and year, and playback of a horse's start
   no box: space separates them, and a `.section` has a thin line above its heading.
   Only a table, and a card that is pressed as a whole (a race day, a race, a track),
   has a surface of its own. Menus, the search and tips float above the page.
+- **The front page draws its lists like tables.** It has no tables to hold it
+  together, so each group is a `.list-card`: a header strip, thin lines between rows
+  and nothing boxed inside. The headings above the cards stay on the page.
 - **Three steps of cobalt.** `--accent-soft` can be pressed (buttons, race
   numbers), `--accent-mid` is under the pointer and solid `--accent` is chosen. A
   name or link rests without a fill and takes the first step under the pointer. A

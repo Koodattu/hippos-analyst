@@ -261,75 +261,72 @@ tr.horse-preview.horse-preview > td { padding: 18px 16px 22px; border-top: 0; ba
   :is(.directory-table,.leaderboard,.coverage-table,.prediction-results-table,.activity-table) > tbody > tr { scroll-margin-top: calc(var(--header) + 48px); }
 }
 
-/* Front page */
-.home { display: grid; grid-template-columns: minmax(0,1fr) minmax(320px,400px); gap: 32px 48px; align-items: start; }
-:is(.home-main,.home-side) { display: grid; gap: 32px; }
-.home-side > :first-child { padding-top: 4px; border-top: 0; }
-.home-today { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; }
+/* Front page. It has no tables, so its lists are drawn like one: a card with a header
+   strip and thin lines between rows. */
+.home { display: grid; grid-template-columns: minmax(0,1fr) minmax(320px,400px); gap: 28px 24px; align-items: start; }
+:is(.home-main,.home-side) { display: grid; gap: 28px; }
+.home section { min-width: 0; }
+.home-side > :first-child { padding-top: 5px; }
+.home-today { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; }
 .home-today .page-heading { justify-content: start; align-items: baseline; margin: 0; }
 .home-today .page-heading p { margin: 0; }
-.home-winners > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,430px),1fr)); gap: 20px 40px; align-items: start; }
-.home .section > .section-heading { margin-bottom: 8px; }
-.meeting-panel > header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+:is(.home-winners,.home-leaders) > h2 { margin-bottom: 12px; }
+.home-winners > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,430px),1fr)); gap: 16px; align-items: start; }
+.list-card { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: clip; }
+.list-card > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 6px 16px; background: var(--sunken); }
+.list-card > header time { font-size: 14px; color: var(--muted); }
+.list-card li { min-width: 0; border: 0 solid var(--line); border-top-width: 1px; }
+.row-list > li:first-child { border-top: 0; }
+.list-card li > a:focus-visible { outline-offset: -2px; }
+.list-empty { padding: 14px 16px; color: var(--muted); }
+.meeting-panel > header { padding-block: 12px; }
 .meeting-panel > header > div { flex: 1; min-width: 0; }
 .meeting-panel > header h2 { font-size: 22px; }
 .meeting-panel > header p { color: var(--muted); font-size: 14px; }
 .meeting-panel > header p::first-letter { text-transform: uppercase; }
-.race-strip, .winner-strip { display: grid; grid-template-columns: repeat(auto-fill,minmax(188px,1fr)); gap: 6px 8px; margin-inline: -8px; }
-.winner-strip { grid-template-columns: repeat(auto-fill,minmax(236px,1fr)); }
-.race-strip a { display: flex; align-items: center; gap: 10px; height: 100%; min-height: 50px; padding: 5px 8px; border-radius: 8px; }
+.race-strip { display: grid; grid-template-columns: repeat(auto-fill,minmax(200px,1fr)); margin: 0 -1px -1px 0; }
+.list-card .race-strip li { border-width: 0 1px 1px 0; }
+.race-strip a { display: flex; align-items: center; gap: 10px; height: 100%; min-height: 60px; padding: 8px 14px; }
 .race-strip a > span:not(.race-number,.sr-only) { flex: 1; min-width: 0; }
-.race-strip .race-number, .winner-strip .race-number { min-width: 36px; height: 36px; font-size: 15px; }
+.race-strip .race-number { min-width: 36px; height: 36px; font-size: 15px; }
 .race-strip a.next .race-number { background: var(--accent); color: var(--on-accent); }
 .race-strip em { font-style: normal; font-size: 12.5px; font-weight: 600; color: var(--accent); }
 .race-strip time { display: block; font-weight: 700; line-height: 1.3; }
 .race-strip small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell-winner { display: flex; align-items: center; gap: 5px; font-size: 13px; }
 .cell-winner b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.winner-strip li { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 50px; padding: 5px 8px; }
+.winner-strip li { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 5px 16px; }
 .winner-strip li > a { border-radius: 7px; }
-.winner-strip li > div { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 1px; }
-.winner-strip .entity { margin-block: -2px; padding-block: 2px; }
-.winner-strip .entity:has(> .small) { gap: 6px; }
-.winner-strip .avatar.small { width: 24px; height: 24px; font-size: 9.5px; }
-.winner-strip .entity:has(> .tiny) { padding-left: 5px; color: var(--muted); }
+.winner-strip li > div { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.8fr); align-items: center; gap: 8px; }
+.winner-strip .entity:has(> .tiny) { color: var(--muted); }
 .winner-strip .entity > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.home-winners .section-heading { align-items: center; }
-.home-winners h3 { flex: 1; min-width: 0; }
-.home-winners h3 .entity { display: flex; width: fit-content; }
-.home-winners .section-heading time { font-size: 14px; color: var(--muted); }
-.row-list { margin: 0 -10px -6px; }
-.row-list a { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 5px 10px; border-radius: 8px; line-height: 1.3; }
+.row-list a { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 7px 16px; line-height: 1.3; }
 .row-list time { flex: 0 0 62px; font-size: 13.5px; }
 .row-list time > * { display: block; }
 .row-list time span { color: var(--muted); }
 .row-list a > span:not(.avatar,.badge) { flex: 1; min-width: 0; }
 .row-list a > span small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-list a > small { white-space: nowrap; }
-.home-leaders > h2 { margin-bottom: 12px; }
-.leader-columns { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 14px 48px; }
-.leader-columns .section-heading { margin-bottom: 4px; }
-.leader-columns h3 { font-size: 14px; color: var(--muted); }
-.leader-columns li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 5px; }
+.leader-columns { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 12px; }
+.leader-columns li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 5px 16px; }
 .leader-columns li strong { min-width: 34px; font-size: 16px; text-align: right; }
 @media (max-width:900px) {
   .home { grid-template-columns: minmax(0,1fr); }
-  .home-side > :first-child { padding-top: 14px; border-top: 1px solid var(--line); }
+  .home-side > :first-child { padding-top: 0; }
   :is(.home-main,.home-side) { display: contents; }
   .home-winners { order: 1; }
   .home-leaders { order: 2; }
 }
 @media (max-width:760px) {
-  .home { gap: 24px; }
-  .race-strip, .winner-strip { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; margin-inline: -6px; }
-  .race-strip a, .winner-strip li { gap: 8px; padding: 5px 6px; }
-  .winner-strip { grid-template-columns: minmax(0,1fr); }
-  .winner-strip li { min-height: 40px; }
-  .winner-strip li > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .winner-strip .entity:has(> .tiny) { flex: 0 0 44%; }
-  .winner-strip .entity { padding-right: 0; }
-  .winner-strip .race-number { min-width: 30px; height: 30px; font-size: 14px; }
+  .home { gap: 22px; }
+  .list-card > header, .list-empty, .winner-strip li, .leader-columns li, .row-list a { padding-inline: 12px; }
+  .race-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .race-strip a { gap: 8px; min-height: 54px; padding: 6px 8px; }
   .race-strip a.next em { display: none; }
+  .winner-strip li { gap: 8px; }
+  .winner-strip li > div { gap: 4px; }
+  .winner-strip .entity { gap: 6px; padding-right: 0; }
+  .winner-strip .avatar.small { width: 24px; height: 24px; font-size: 9.5px; }
   .meeting-panel > header { gap: 10px; }
   .meeting-panel > header h2 { font-size: 19px; }
   .meeting-panel > header p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
