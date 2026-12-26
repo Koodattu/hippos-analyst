@@ -587,6 +587,8 @@ def application(db_path, trusted_hosts=(), prepare=False):
     def open_archive():
         db = packing.readonly(db_path)
         db.row_factory = sqlite3.Row
+        # One archive-wide sort nearly fills the container's small /tmp, so two at once would fail.
+        db.execute('PRAGMA temp_store=MEMORY')
         return db
 
     shared = warm.Warm(open_archive, lambda db, values, version, path, params:
