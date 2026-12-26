@@ -1,4 +1,4 @@
-import { entity, formChips } from '../hippos_analyst/web/ui.mjs';
+import { entity, formChips, forecastNotice } from '../hippos_analyst/web/ui.mjs';
 import { coverageReport, predictionReport, study, liveComparison } from '../hippos_analyst/web/reports.mjs';
 import { loadSaved, toggleSaved, loadPeople, togglePerson, followedQuery } from '../hippos_analyst/web/saved.mjs';
 import { personReference, personReturnRoute, returnContext, sameView } from '../hippos_analyst/web/model.mjs';
@@ -465,6 +465,32 @@ test('prediction identity, scratches, unavailable states and probability sorting
   assert.deepEqual(orderEntries(entries,{sort:'prediction',dir:'desc'},{},null,prediction).map(e=>e.horseId),['2','1','3']);
   prediction.neural = {status:'ready',runners:prediction.runners.map(r=>({...r,probability:1-r.probability}))};
   assert.deepEqual(orderEntries(entries,{sort:'neural',dir:'desc'},{},null,prediction).map(e=>e.horseId),['1','2','3']);
+});
+
+test('changed live forecasts keep original chances only for the same horse and number', async () => {
+  const { runnerPrediction } = await import('../hippos_analyst/web/model.mjs');
+  const first = {horseId:'11',programNumber:'1',absent:true};
+  const second = {horseId:'22',programNumber:'2'};
+  const saved = {status:'changed_field',mode:'neural',changes:[['withdrawn','1']],
+    runners:[{horse_id:'11',number:'1',probability:.7},{horse_id:'22',number:'2',probability:.3}]};
+  assert.equal(runnerPrediction(first,saved)?.probability,.7);
+  assert.equal(runnerPrediction(second,saved)?.probability,.3);
+  assert.equal(runnerPrediction({...second,horseId:'33'},saved),null);
+  assert.equal(runnerPrediction({...second,programNumber:'3'},saved),null);
+  assert.equal(runnerPrediction(second,{...saved,mode:'backtest'}),null);
+  assert.deepEqual(orderEntries([second,first],{sort:'neural',dir:'desc'},{},null,{neural:saved}),[first,second]);
+});
+
+test('racecard identifies only affected models and explains shared changes once', () => {
+  const normal = ['CatBoost V4',{status:'ready'}];
+  const changed = {status:'changed_field',changes:[['driver','15']]};
+  assert.equal(forecastNotice([normal]),'');
+  const mixed = forecastNotice([normal,['Neuroverkko',changed]]);
+  assert.match(mixed,/Neuroverkko.*15.*ohjastaja.*osumatilastoihin/);
+  assert.doesNotMatch(mixed,/CatBoost/);
+  const shared = forecastNotice([['Neuroverkko',changed],['CatBoost V5',changed]]);
+  assert.equal(shared.match(/ohjastaja/g).length,1);
+  assert.match(forecastNotice([['Neuroverkko',{status:'changed_field',changes:[]}]]),/aiempaa lähtölistaa/);
 });
 
 test('live picks share a denominator and wait for complete markets', () => {

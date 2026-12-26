@@ -2,6 +2,20 @@ import { escapeHtml as e, route, calendarRaceRoute, hasResult, kilometerTime, po
 import { fi as t } from './locales/fi.mjs';
 import { avatar, trackTitle } from './photos.mjs';
 
+export function forecastNotice(models) {
+  const groups = new Map();
+  for (const [name, forecast] of models) {
+    if (forecast.status !== 'changed_field') continue;
+    const text = (forecast.changes || []).map(([kind,n])=>t.fieldChanges[kind]?.(n)).filter(Boolean).join(' ');
+    if (!groups.has(text)) groups.set(text, []);
+    groups.get(text).push(name);
+  }
+  if (!groups.size) return '';
+  return `<div class="forecast-notice">${[...groups].map(([text,names])=>
+    `<p><strong>${names.length===models.length?'':e(names.join(', '))+' · '}${e(t.predictionChanged)}</strong> ${e(text)} ${e(t.forecastExcluded)}</p>`
+  ).join('')}</div>`;
+}
+
 const paths = {
   home: '<path d="m3.5 11 8.5-7 8.5 7M6 9.5V20h12V9.5M10 20v-5.5h4V20"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18m-13 4h2m4 0h2"/>',

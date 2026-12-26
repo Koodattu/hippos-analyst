@@ -389,6 +389,8 @@ tr.expandable:focus-visible { outline-offset: -2px; }
 .race-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 6px 12px; }
 .race-context { padding: 0 16px 12px; font-size: 13.5px; color: var(--muted); }
 .race-context p { margin-top: 5px; max-width: 90ch; }
+.forecast-notice { padding: 8px 16px; background: var(--warning-soft); color: var(--warning); font-size: 14px; }
+.forecast-notice p + p { margin-top: 5px; }
 .event-mobile { display: none; }
 #race-table > .table-scroll, #race-table > .empty { border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 #race-table #save-feedback:not(:empty) { padding-inline: 16px; }
@@ -409,6 +411,7 @@ tr.expandable:focus-visible { outline-offset: -2px; }
 .bookmark[aria-pressed=true] .icon { fill: currentColor; }
 .runner-table .finish { text-align: center; }
 .runner-table .scratched :is(.identity,.form-chips,.driver,.numeric) { opacity: .6; }
+.runner-table .scratched .prediction-cell { opacity: 1; color: var(--muted); }
 .runner-table .driver { min-width: 170px; }
 .runner-table .driver .entity { display: flex; width: fit-content; }
 .runner-table .driver .entity + .entity { margin-top: 5px; }

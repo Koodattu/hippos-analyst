@@ -6,7 +6,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from . import packing, rolling
+from . import api, packing, rolling
 from .prediction_features import signature, scheduled_at, result_reason, discipline
 
 
@@ -119,6 +119,47 @@ def save(db, model_id, group, probabilities, mode, source_request, now, report):
         db.execute('INSERT OR IGNORE INTO predictions VALUES(?,?,?,?,?,?,?,?,?,?)', row)
 
 
+def _field_changes(db, key, race, entries, saved, body):
+    """Explain only differences verified against the field used by the model."""
+    row = db.execute("""SELECT s.body FROM requests q JOIN snapshots s ON s.id=q.snapshot_id
+        WHERE q.id=? AND q.path=? AND q.outcome='ok'""",
+        (body.get('field_request_id'), api.runners_path(*key))).fetchone()
+    if not row:
+        return []
+    original = json.loads(row[0])
+    changes = []
+    current = signature(race, original)
+    if current != saved:
+        # Race metadata (e.g. scheduled time) can change independently of the runners.
+        row = db.execute("""SELECT s.body FROM requests q JOIN snapshots s ON s.id=q.snapshot_id
+            WHERE q.path=? AND q.outcome='ok' AND q.id<=? ORDER BY q.id DESC LIMIT 1""",
+            (api.races_path(*key[:2]), body['source_request'])).fetchone()
+        prior = next((r for r in json.loads(row[0]) if str(r['startNumber']) == key[2]), None) if row else None
+        if not prior or signature(prior, original) != saved:
+            return []
+        if prior.get('plannedTime') != race.get('plannedTime'):
+            changes.append(['time', None])
+        if signature(dict(prior, plannedTime=race.get('plannedTime')), original) != current:
+            changes.append(['race', None])
+    before = {str(e['programNumber']): e for e in original}
+    after = {str(e['programNumber']): e for e in entries}
+    for n in sorted(before.keys() | after.keys(), key=int):
+        if n not in before:
+            changes.append(['added', n])
+        elif n not in after:
+            changes.append(['removed', n])
+        elif before[n]['horseId'] != after[n]['horseId']:
+            changes.append(['replaced', n])
+        elif bool(before[n].get('absent')) != bool(after[n].get('absent')):
+            changes.append(['withdrawn' if after[n].get('absent') else 'returned', n])
+        else:
+            for field, kind in (('driverId', 'driver'), ('trainerId', 'trainer'),
+                                ('distance', 'distance'), ('lane', 'lane')):
+                if before[n].get(field) != after[n].get(field):
+                    changes.append([kind, n])
+    return changes
+
+
 def read_race(archive_db, race, entries, now=None):
     if not rolling.supported(race):
         return {'status': 'unsupported'}
@@ -142,6 +183,7 @@ def read_race(archive_db, race, entries, now=None):
                 "SELECT 1 FROM sqlite_master WHERE name='forecast_checks'"
             ).fetchone()
             scores = {}
+            changes = {}
             for family in LIVE:
                 mode = family if live else REPLAY[family]
                 if not live and family != 'forecast' and race.get('status') != '2':
@@ -150,7 +192,15 @@ def read_race(archive_db, race, entries, now=None):
                     continue
                 ident = latest[mode]
                 if live:
-                    scores[family] = _recorded(db, ident, sig, race, now, has_checks)
+                    score = _recorded(db, ident, sig, race, now, has_checks)
+                    if score['status'] == 'changed_field':
+                        saved = score.pop('signature')
+                        if saved not in changes:
+                            changes[saved] = _field_changes(archive_db, key, race, entries, saved, score)
+                        score['changes'] = changes[saved]
+                        identities = {(str(e['horseId']), str(e['programNumber'])) for e in entries}
+                        score['runners'] = [r for r in score['runners'] if (r['horse_id'], r['number']) in identities]
+                    scores[family] = score
                     continue
                 saved, body, model, created = db.execute(
                     'SELECT signature,body,model_id,created_at FROM predictions WHERE id=?', (ident,)
@@ -175,9 +225,9 @@ def read_race(archive_db, race, entries, now=None):
 def _recorded(db, ident, sig, race, now, has_checks):
     saved, raw, meta = db.execute("""SELECT p.signature,p.body,m.report FROM predictions p
         LEFT JOIN models m ON m.id=p.model_id WHERE p.id=?""", (ident,)).fetchone()
-    if saved != sig:
-        return {'status': 'changed_field'}
     body = json.loads(raw)
+    if saved != sig and body['mode'] not in LIVE:
+        return {'status': 'changed_field'}
     report = json.loads(meta) if meta else {}
     kind = discipline(race)
     if kind in report.get('by_discipline', {}):
@@ -190,4 +240,6 @@ def _recorded(db, ident, sig, race, now, has_checks):
         checked_at, observed_at = check or (body['created_at'], body['field_observed_at'])
         if now-checked_at > 86400 or now-observed_at > 86400:
             return {'status': 'stale'}
+    if saved != sig:
+        return dict(body, status='changed_field', signature=saved)
     return {'status': 'ready', **body}

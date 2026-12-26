@@ -2,12 +2,12 @@ import { loadSaved, toggleSaved, loadPeople, togglePerson, samePerson, followedQ
 import { trackMap } from './track-map.mjs';
 import { coverageReport, predictionReport, study, liveComparison } from './reports.mjs';
 import { photoFigure, handlePhotoError, avatar, rememberFaces, trackTitle } from './photos.mjs';
-import { icon, link, dateText, badge, empty, entity, format, formChips, placeChip, raceEntity, raceMeta, roleText } from './ui.mjs';
+import { icon, link, dateText, badge, empty, entity, format, formChips, placeChip, raceEntity, raceMeta, roleText, forecastNotice } from './ui.mjs';
 import { homePage } from './home.mjs';
 import { analyticsTabs, applySizes, bindJourney, insightsPage, journeySection } from './insights.mjs';
 import { searchDialog, bindSearch } from './search.mjs';
 import { fi as t } from './locales/fi.mjs';
-import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, orderEntries, coverageState, kilometerTime, isWinner, hasResult, resultText, calendarSelection, calendarParams, calendarPage, raceOrder, horseReturnRoute, personReturnRoute, personReference, compareFollowed, returnContext, sameView, runnerPrediction, runnerMarket, equipmentCodes, nextSort, calendarRaceRoute, showRaceDistance, podiumPlace } from './model.mjs';
+import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, orderEntries, coverageState, kilometerTime, isWinner, hasResult, resultText, calendarSelection, calendarParams, calendarPage, raceOrder, horseReturnRoute, personReturnRoute, personReference, compareFollowed, returnContext, sameView, visibleForecast, runnerPrediction, runnerMarket, equipmentCodes, nextSort, calendarRaceRoute, showRaceDistance, podiumPlace } from './model.mjs';
 
 const app = document.querySelector('#app');
 app.addEventListener('error', handlePhotoError, true);
@@ -363,8 +363,8 @@ function raceSort(params = parseRoute(location.hash).params) {
 
 function raceContext({prediction, race, meeting}) {
   const companions = [[t.neural,prediction?.neural],[t.cat5,prediction?.cat5]].filter(([,p])=>p);
-  const companion = companions.find(([,p])=>p.status==='ready')?.[1];
-  const ready = prediction?.status === 'ready';
+  const companion = companions.find(([,p])=>visibleForecast(p))?.[1];
+  const ready = visibleForecast(prediction);
   const unavailable = {unsupported:t.predictionUnsupported, unknown_result:t.predictionUnknownResult,
     stale:t.predictionStale, changed_field:t.predictionChanged};
   const label = ready ? (prediction.mode === 'forecast' ? t.predictionForecast : t.predictionBacktest)
@@ -374,12 +374,13 @@ function raceContext({prediction, race, meeting}) {
   return `<details class="race-context"><summary>${e(summary)}${ready && prediction.mode==='forecast' ? ' · '+e(timestamp(prediction.created_at)) : ''}</summary>
     ${meeting.name ? `<p class="event-mobile">${e(meeting.name)}</p>` : ''}
     ${summary===t.predictionBacktest ? `<p>${e(t.predictionTestNote)}</p>` : ''}
-    ${companions.map(([name,p])=>`<p>${e(name)} · ${p.status==='ready'
+    ${companions.map(([name,p])=>`<p>${e(name)} · ${visibleForecast(p)
       ? e((p.mode.endsWith('_replay')?'':timestamp(p.created_at)+' · ')+t.learnedThrough(dateText(p.training_end)))
       : e(unavailable[p.status] || t.noPrediction)}</p>`).join('')}
     ${ready ? `<p>${e(prediction.mode==='backtest'?t.catLegacy:t.predictionModel)} · ${prediction.mode==='forecast'?e(timestamp(prediction.created_at))+'.':''}
       ${prediction.training_end ? e(t.learnedThrough(dateText(prediction.training_end))) : ''}</p>` : ''}
-    <p>${e(t.sourceTime)} ${e(t.formHint)} ${e(race.has_results?t.resultHint:t.noResultHint)}</p></details>`;
+    <p>${e(t.sourceTime)} ${e(t.formHint)} ${e(race.has_results?t.resultHint:t.noResultHint)}</p></details>
+    ${forecastNotice([...companions,[t.cat,prediction]].filter(([,p])=>visibleForecast(p)))}`;
 }
 
 const formDate = day => dateText(day,{year:day.slice(0,4) === currentRace.meeting.date.slice(0,4) ? undefined : '2-digit'});
@@ -398,7 +399,7 @@ function raceTable({race, entries, form, toto, prediction, meeting}) {
   const results = race.has_results;
   const showDistance = showRaceDistance(race,entries);
   const models = [['neural',t.neural,prediction?.neural,'net'],['cat5',t.cat5,prediction?.cat5,'v5'],
-    ['prediction',prediction?.mode==='backtest'?t.catLegacy:t.cat,prediction,'']].filter(([,,p])=>p?.status==='ready');
+    ['prediction',prediction?.mode==='backtest'?t.catLegacy:t.cat,prediction,'']].filter(([,,p])=>visibleForecast(p));
   const columns = [['number',t.number],['name',t.horse],
     ...(results ? [['placing',t.placing],['time',t.kmTime]] : []),
     ['form',t.recentForm],['driver',t.driver],...(showDistance ? [['distance',t.distance]] : []),
@@ -406,7 +407,7 @@ function raceTable({race, entries, form, toto, prediction, meeting}) {
     ['odds',models.length===3?t.oddsShort:t.winOdds],...(results ? [['prize',t.prize]] : [])];
   const returnTo = returnContext(location.hash);
   const followed = new Set(savedState(loadSaved).ids);
-  const best = models.map(([,,p])=>Math.max(...entries.map(r=>runnerPrediction(r,p)?.probability ?? 0)));
+  const best = models.map(([,,p])=>p.status==='ready' ? Math.max(...entries.map(r=>runnerPrediction(r,p)?.probability ?? 0)) : null);
   const rows = orderEntries(entries,sort,form,toto,prediction).map(r => {
     const equipment = notableEquipment(r);
     const saved = followed.has(String(r.horseId));

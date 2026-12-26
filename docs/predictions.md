@@ -2,7 +2,7 @@
 
 Racecards show sortable **Neuroverkko**, **CatBoost V5** and **CatBoost V4**
 probabilities when available. Expand the forecast heading for each training
-cutoff and live issue time. Scratches have no probability.
+cutoff and live issue time. A runner scratched before the forecast has no probability.
 Unsupported races, missing forecasts, changed fields and stale inputs are explicit.
 Historical test predictions are labelled **Historiallinen testi**, never presented
 as forecasts saved before the race. Neither training nor prediction contacts a provider.
@@ -12,7 +12,11 @@ as forecasts saved before the race. Neither training nor prediction contacts a p
 **Ennusteet → Koko arkiston testi** shows the frozen historical experiment.
 **Ennen lähtöä** scores actual time-stamped forecasts separately by model.
 **Aiemmat testit** retains older backtests. Racecards prefer a real forecast
-when one exists. A changed field cannot inherit probabilities from another field.
+when one exists. If the field changes, a warning identifies verified differences
+and the original percentages remain visible only for matching horse IDs and
+program numbers, including later withdrawals. They are never renormalized,
+highlighted as current picks or counted in accuracy comparisons. Without a
+verifiable snapshot the warning stays generic. Replays still require an exact match.
 
 ### What the model learned
 

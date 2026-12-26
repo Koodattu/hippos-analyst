@@ -229,7 +229,10 @@ class PersistenceTests(unittest.TestCase):
                 self.assertEqual(output.execute('select count(*) from predictions').fetchone()[0],2)
                 self.assertEqual(archive.execute('select count(*) from requests').fetchone()[0],0)
                 g['entries'][0]['driverId']='999'
-                self.assertEqual(ps.read_race(archive,g['race'],g['entries'],stamp)['status'],'changed_field')
+                original=ps.read_race(archive,g['race'],g['entries'],stamp)
+                self.assertEqual(original['status'],'changed_field')
+                self.assertEqual(original['changes'],[])  # No source snapshot to verify the change.
+                self.assertEqual(original['runners'][0]['probability'],.6)
             finally:
                 archive.close();output.close()
 

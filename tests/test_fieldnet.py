@@ -24,6 +24,7 @@ class LiveTests(unittest.TestCase):
             e['horseName'] = 'Testi ' + e['programNumber']
         fixture.save('races', [race['race']])
         fixture.save('runners', race['entries'])
+        race['request_id'] = fixture.db.execute('SELECT max(id) FROM requests').fetchone()[0]
         fixture.db.close()
         self.path = compact.migrate(fixture.path, fixture.path.parent / 'compact', pack=True)
         self.race = race
@@ -43,7 +44,7 @@ class LiveTests(unittest.TestCase):
             self.cat = dict(self.model, id='rank4-test', created_at=1)
             store.register_model(db, 'fixture', self.cat)
             race.update(starters=race['entries'], x=[[0] * 9] * 2)
-            store.save(db, self.cat['id'], race, [0.2, 0.8], 'forecast', 1, race['field_at'] + 1, self.cat)
+            store.save(db, self.cat['id'], race, [0.2, 0.8], 'forecast', race['request_id'], race['field_at'] + 1, self.cat)
 
     def publish(self, now, token=2, tree=None):
         upcoming = dict(
@@ -57,6 +58,29 @@ class LiveTests(unittest.TestCase):
         ):
             fieldnet.publish(self.path, dict(cards=[self.card], manifest=tree or self.info, source=token),
                              mode='cat5' if tree else 'neural')
+
+    def test_original_forecasts_explain_changes_without_scoring_the_changed_field(self):
+        self.publish(self.race['field_at'] + 2)
+        first, second = self.race['entries']
+        changed = [dict(first, absent=True), dict(second, driverId='99')]
+        with closing(packing.readonly(self.path)) as db:
+            view = store.read_race(db, self.race['race'], changed)
+            for saved, chance in [(view, 0.2), (view['neural'], 0.8)]:
+                self.assertEqual(saved['status'], 'changed_field')
+                self.assertEqual(saved['changes'], [['withdrawn', '1'], ['driver', '2']])
+                self.assertEqual(saved['runners'][0]['probability'], chance)
+                self.assertNotIn('heads', saved)
+            replacement = [dict(first, horseId='700'), second]
+            view = store.read_race(db, self.race['race'], replacement)
+            self.assertEqual(view['changes'], [['replaced', '1']])
+            self.assertEqual([r['number'] for r in view['runners']], ['2'])
+            race = dict(self.race['race'], plannedTime='18:05')
+            self.assertEqual(store.read_race(db, race, self.race['entries'])['changes'], [['time', None]])
+            new = [first, dict(second, driverId='99')]
+            current = dict(self.race, entries=new, signature=f.signature(self.race['race'], new))
+            with patch.object(results, 'matched_fields', return_value=[current]):
+                paired = results.evaluate(db, test_server.DAY, test_server.DAY, 'forecast')['paired']
+            self.assertEqual((paired['races'], paired['saved']), (0, 1))
 
     def test_expanded_comparison_requires_three_matching_pre_race_forecasts(self):
         tree = dict(through=self.info['through'], races=5000, sha256='1234567890abcdef')

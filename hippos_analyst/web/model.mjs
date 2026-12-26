@@ -152,8 +152,13 @@ export function showRaceDistance(race, entries) {
     || !entries.length || entries.some(entry => Number(entry.distance) !== base);
 }
 
+export function visibleForecast(prediction) {
+  return prediction?.status === 'ready' || (prediction?.status === 'changed_field'
+    && ['forecast','neural','cat5'].includes(prediction.mode) && Array.isArray(prediction.runners));
+}
+
 export function runnerPrediction(entry, prediction) {
-  if (entry.absent || prediction?.status !== 'ready') return null;
+  if (!visibleForecast(prediction) || (entry.absent && prediction.status === 'ready')) return null;
   const runner = prediction.runners.find(r => r.horse_id === String(entry.horseId) && r.number === String(entry.programNumber));
   return runner && Number.isFinite(runner.probability) && runner.probability >= 0 && runner.probability <= 1 ? runner : null;
 }

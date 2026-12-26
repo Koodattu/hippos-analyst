@@ -65,6 +65,15 @@ export const fi = {
   predictionMissing: 'Ei ennustetta: tarvitaan tuore lähtölista ja mallin tukema kilpailu.',
   predictionUnknownResult: 'Tulosmerkintä on vielä selvittämättä. Lähtö odottaa tietojen tarkistusta ennen historiallista testiä.',
   predictionChanged: 'Ennuste koskee aiempaa lähtölistaa.',
+  forecastExcluded: 'Ennustetta ei lasketa mukaan osumatilastoihin.',
+  fieldChanges: {
+    withdrawn: n => `Nro ${n} jäi pois.`, returned: n => `Nro ${n} palasi lähtölistalle.`,
+    driver: n => `Numeron ${n} ohjastaja vaihtui.`, trainer: n => `Numeron ${n} valmentaja vaihtui.`,
+    distance: n => `Numeron ${n} matka muuttui.`, lane: n => `Numeron ${n} lähtörata vaihtui.`,
+    replaced: n => `Numerolla ${n} on eri hevonen.`, added: n => `Nro ${n} lisättiin lähtölistalle.`,
+    removed: n => `Nro ${n} poistettiin lähtölistalta.`, time: () => 'Lähtöaika muuttui.',
+    race: () => 'Lähdön tiedot muuttuivat.'
+  },
   predictionStale: 'Ennuste vanhentui. Odotetaan tuoretta lähtölistaa.',
   predictionUnsupported: 'Ennustemalli ei kata tätä kilpailumuotoa.',
   predictionHistory: n => `${n} aiempaa hyväksyttyä lähtöä aineistossa`,
