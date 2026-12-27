@@ -1,4 +1,5 @@
 import { loadSaved, toggleSaved, loadPeople, togglePerson, samePerson, followedQuery } from './saved.mjs';
+import { visits } from './visits.mjs';
 import { trackMap } from './track-map.mjs';
 import { coverageReport, predictionReport, study, liveComparison } from './reports.mjs';
 import { photoFigure, handlePhotoError, avatar, rememberFaces, trackTitle } from './photos.mjs';
@@ -10,6 +11,7 @@ import { fi as t } from './locales/fi.mjs';
 import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, orderEntries, coverageState, kilometerTime, isWinner, hasResult, resultText, calendarSelection, calendarParams, calendarPage, raceOrder, horseReturnRoute, personReturnRoute, personReference, compareFollowed, returnContext, sameView, visibleForecast, runnerPrediction, runnerMarket, equipmentCodes, nextSort, calendarRaceRoute, showRaceDistance, podiumPlace, raceState, byStartTime } from './model.mjs';
 
 const app = document.querySelector('#app');
+let traffic;
 app.addEventListener('error', handlePhotoError, true);
 let overview, overviewRead, clockOffset, controller, generation = 0, currentRace, currentJourney, renderedRoute, searchTimer;
 const todayInFinland = () => localDay(new Date(Date.now() + clockOffset));
@@ -65,8 +67,40 @@ function shell() {
     <nav id="more-menu" class="more-menu" popover aria-label="${e(t.more)}">${pages.filter(([target])=>!tabBar.includes(target)).map(item).join('')}
       <div class="menu-extras">${extras.map(item).join('')}<button type="button" class="nav-link theme-toggle" data-theme-toggle>${themeIcons}<span>${e(t.themeDark)}</span></button></div></nav>
     ${searchDialog()}<div id="chart-tip" role="status" hidden></div>`;
+  traffic = visitPreference();
   markTheme();
   bindSearch({today:todayInFinland, tracks:()=>overview?.tracks || {}});
+}
+
+function visitPreference() {
+  const main = document.querySelector('#main');
+  const prompt = document.createElement('aside');
+  prompt.className = 'visit-prompt';
+  prompt.innerHTML = `<div>${e(t.visitsQuestion)}<details><summary>${e(t.visits)}</summary>${e(t.visitsInfo)}</details></div>
+    <div><button class="button" type="button" value="no">${e(t.visitsDecline)}</button>
+    <button class="button" type="button" value="yes">${e(t.visitsAllow)}</button></div>`;
+  const footer = document.createElement('footer');
+  footer.className = 'visit-preference';
+  footer.innerHTML = `<details><summary>${e(t.visits)}</summary><p>${e(t.visitsInfo)}</p>
+    <label><input type="checkbox"> ${e(t.visitsEnabled)}</label></details><div role="status"></div>`;
+  const checkbox = footer.querySelector('input');
+  const tracker = visits(window, choice => {
+    prompt.hidden = choice !== null;
+    footer.hidden = choice === null || choice === 'blocked';
+    checkbox.checked = choice === 'yes';
+    checkbox.disabled = choice === 'failed';
+    footer.querySelector('[role=status]').textContent = choice === 'failed' ? t.visitsFailed : '';
+  });
+  if (!tracker) return;
+  main.before(prompt);
+  main.after(footer);
+  prompt.addEventListener('click', event => {
+    if (!event.target.matches('button')) return;
+    tracker.choose(event.target.value === 'yes');
+    main.focus({preventScroll:true});
+  });
+  checkbox.addEventListener('change', () => tracker.choose(checkbox.checked));
+  return tracker;
 }
 
 function markTheme() {
@@ -959,6 +993,7 @@ async function render(focus = false) {
   const inPlace = sameView(renderedRoute, nextRoute)
     && (name !== 'coverage' || ('offset' in params) === ('offset' in renderedRoute.params));
   if (!document.querySelector('#main')) shell();
+  const started = traffic?.start();
   const main = document.querySelector('#main');
   const active = document.activeElement;
   const selection = active.matches('input[type=search]') ? [active.selectionStart,active.selectionEnd] : null;
@@ -1030,11 +1065,14 @@ async function render(focus = false) {
     }
   } catch (error) {
     if (turn !== generation || error.name === 'AbortError') return;
+    traffic?.failed();
     document.querySelector('#main').removeAttribute('aria-busy');
     document.title = `${error.status === 404 ? t.notFound : t.error} · ${t.brand}`;
     document.querySelector('#main').innerHTML = `<div role="alert">${empty(error.status === 404 ? t.notFound : t.error, error.status === 404 ? t.notFoundHint : t.errorHint, `<button class="button primary" id="retry">${e(t.retry)}</button>${link('calendar', {}, e(t.backCalendar), 'button')}`)}</div>`;
     bind();
+    return;
   }
+  traffic?.commit(name, started, inPlace);
 }
 window.addEventListener('resize',()=>{for(const preview of document.querySelectorAll('tr.horse-preview'))preview.style.setProperty('--preview-width',`${Math.max(220,preview.closest('.table-scroll').clientWidth-32)}px`);});
 window.addEventListener('hashchange', () => render(true));

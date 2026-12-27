@@ -1,4 +1,9 @@
 export const fi = {
+  visits: 'Kävijätilastot',
+  visitsQuestion: 'Saammeko mitata kävijämääriä, sivujen suosiota ja latausaikoja?',
+  visitsInfo: 'Koodattu käyttää Rybbit-palvelua. Päivittäin vaihtuva kävijätunniste perustuu IP-osoitteeseen ja selaintietoihin. Tilastoihin tallentuvat myös arvioitu sijainti ja laitetyyppi. Emme tallenna niihin IP-osoitetta, nimiä tai hakusanoja. Säilytämme tiedot 24 kuukautta.',
+  visitsAllow: 'Salli', visitsDecline: 'Älä salli', visitsEnabled: 'Salli kävijätilastot tässä selaimessa',
+  visitsFailed: 'Valintaa ei voitu tallentaa. Mittaus on pois päältä tällä sivulla.',
   neural: 'Neuroverkko', cat: 'CatBoost V4', cat5: 'CatBoost V5', marketPick: 'Voittajasuosikki',
   threePicks: 'Kuinka usein ykkösvalinta voitti?',
   pairedNote: 'Mallien ennusteet on tallennettu yli viisi minuuttia ennen lähtöä. Voittajasuosikilla oli pienin lopullinen voittajakerroin. Tasatilanteessa osuma jaetaan.',

@@ -52,7 +52,7 @@ not start the worker; there is no Windows task or sign-in trigger.
 
 ```powershell
 python -m unittest discover -s tests -v
-node --test tests/ui.test.mjs tests/photos.test.mjs
+node --test tests/*.test.mjs
 ```
 
 Node.js is only needed to run the frontend logic tests. See [UI and verification](docs/ui.md).

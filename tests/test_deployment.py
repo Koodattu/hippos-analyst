@@ -14,7 +14,7 @@ class DeploymentTests(unittest.TestCase):
     def test_host_health_methods_and_asset_revalidation(self):
         with tempfile.TemporaryDirectory() as temp:
             db = Path(temp) / 'archive.sqlite3'
-            app = server.application(db, ['hippos.example'])
+            app = server.application(db, ['hippos.example', 'horse.koodattu.dev'])
 
             def request(path, host='hippos.example:443', method='GET', **headers):
                 response = Mock()
@@ -45,6 +45,12 @@ class DeploymentTests(unittest.TestCase):
             self.assertIn('immutable', headers['Cache-Control'])
             self.assertEqual(request('/assets/0000000000000000/app.mjs')[1]['Cache-Control'], 'private, no-cache')
             self.assertEqual(request(named.replace('app.mjs', 'missing.mjs'))[0], 404)
+            status, headers, _ = request(named.replace('app.mjs', 'visits.mjs'))
+            self.assertEqual((status, headers['Content-Type']), (200, 'text/javascript; charset=utf-8'))
+            self.assertNotIn('analytics.koodattu.dev', page[1]['Content-Security-Policy'])
+            policy = request('/', host='horse.koodattu.dev')[1]['Content-Security-Policy']
+            self.assertIn("connect-src 'self' https://analytics.koodattu.dev/api/track;", policy)
+            self.assertIn("default-src 'self';", policy)
             for path in re.findall(rb'(?:href|src)="(/assets/[^"]+)"', page[2]):
                 self.assertEqual(request(path.decode())[0], 200)
 

@@ -219,6 +219,30 @@ checkpoint before the transactional switch. Failure leaves the incumbent intact.
 Check predictor logs for FieldNet stages, aggregate forecast counts, validation
 decisions and nonzero fieldnet_exit values. A failed batch retries after 15 minutes.
 
+## Visitor statistics
+
+[Hippos Analyst in Koodattu Rybbit](https://analytics.koodattu.dev/4/main)
+is private. Use Overview for daily visitor estimates, sessions and popular
+pages. Counts cover consenting browsers only. Daily salting, shared devices,
+bot filtering and blockers affect totals. IP storage and automatic capture
+are off. Ordinary events expire after 24 months.
+
+Only `https://horse.koodattu.dev` can send. Clear the public `siteId` in
+`web/visits.mjs` and redeploy to stop collection on the next load.
+The Finnish prompt stores only a yes/no preference in this origin's local
+storage. Change it in **Kävijätilastot** at the bottom of the page.
+DNT, GPC and unavailable storage prevent measurement.
+
+One pageview represents a visible, successful section or profile visit.
+Filtering, paging and changing the race inside the calendar do not add views.
+The path is a section such as `/horse`, never the URL, search text or entity ID.
+Opting in counts the visible page without earlier timings. For later views,
+`render_ms` in pageview properties measures from route handling through DOM
+update, including API waits. For a visible load with prior permission, the
+first navigation away or hide sends available TTFB and first contentful
+paint in milliseconds as a single performance event against the entry path.
+Use Rybbit Query for timings, separating document loads from section renders.
+
 ## Integration with the deployments project
 
 The base Compose file follows Trepo's shared-image and private loopback

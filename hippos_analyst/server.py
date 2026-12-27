@@ -22,6 +22,7 @@ WEB = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
           "/model.mjs": ("model.mjs", "text/javascript"), "/styles.css": ("styles.css", "text/css"),
           "/reports.mjs": ("reports.mjs", "text/javascript"),
+          "/visits.mjs": ("visits.mjs", "text/javascript"),
           "/saved.mjs": ("saved.mjs", "text/javascript"),
           "/photos.mjs": ("photos.mjs", "text/javascript"),
           "/ui.mjs": ("ui.mjs", "text/javascript"),
@@ -628,8 +629,9 @@ def application(db_path, trusted_hosts=(), prepare=False):
         host, separator, port = environ.get('HTTP_HOST', '').lower().partition(':')
         method = environ['REQUEST_METHOD']
         path = environ['PATH_INFO']
+        connect = "connect-src 'self' https://analytics.koodattu.dev/api/track; " if host == 'horse.koodattu.dev' else ''
         headers = [('X-Content-Type-Options', 'nosniff'), ('Content-Security-Policy',
-            "default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")]
+            f"default-src 'self'; {connect}style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")]
         cache = 'no-store'
         if prepare:
             shared.start()
