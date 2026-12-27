@@ -68,13 +68,20 @@ def collect(env):
 
     # Shared Caddy replaces X-Forwarded-For. The web service has no published port.
     address = env.get('HTTP_X_FORWARDED_FOR', '')
-    agent = env.get('HTTP_USER_AGENT', '')
-    if '%' in address or not agent or len(agent) > 512 or '\r' in agent or '\n' in agent:
+    if '%' in address or not env.get('HTTP_USER_AGENT'):
         return 400
     try:
         ip = str(ip_address(address))
     except ValueError:
         return 400
+    # Rybbit uses the original browser's request metadata to classify traffic.
+    headers = {'Content-Type': 'application/json', 'X-Real-IP': ip}
+    for name in ('User-Agent', 'Accept', 'Accept-Encoding', 'Accept-Language', 'Sec-Fetch-Site', 'Sec-Fetch-Mode'):
+        value = env.get('HTTP_' + name.upper().replace('-', '_'))
+        if value:
+            if len(value) > 512 or '\r' in value or '\n' in value:
+                return 400
+            headers[name] = value
     if not _slots.acquire(blocking=False):
         return 429
     try:
@@ -89,7 +96,6 @@ def collect(env):
             return 400
         if not _admit():
             return 429
-        headers = {'Content-Type': 'application/json', 'X-Real-IP': ip, 'User-Agent': agent}
         with closing(http.client.HTTPSConnection('analytics.koodattu.dev', timeout=2)) as upstream:
             upstream.request('POST', '/api/track', json.dumps(event), headers)
             return 204 if 200 <= upstream.getresponse().status < 300 else 502

@@ -231,15 +231,18 @@ and automatic capture are off. Ordinary events expire after 24 months.
 The browser sends only to `POST /visit` on `https://horse.koodattu.dev`.
 The private web service checks the origin, browser privacy signals, section
 and timings. It rebuilds each event for site 4 and sends it to the fixed
-Rybbit endpoint with the browser user agent and one client IP supplied by
-Caddy. Keep web private and Caddy's default replacement of X-Forwarded-For.
+Rybbit endpoint with one client IP supplied by Caddy and the browser's
+User-Agent, Accept, Accept-Encoding, Accept-Language, Sec-Fetch-Site and
+Sec-Fetch-Mode when present. Rybbit uses these to classify browser traffic.
+Keep web private and Caddy's default replacement of X-Forwarded-For.
 Cookies, referrers, URL parameters and identifiers are excluded. There are
 no retries or alternate delivery routes. Each web process allows four
 concurrent requests and up to 40 sends per second. Set `HIPPOS_VISITS=off`
 and recreate web to stop forwarding without rebuilding the image.
 
 After rollout, check one home view, one calendar view and the available
-entry timings in Rybbit. Repeat with statistics off and expect no new events.
+entry timings in Rybbit's regular events. Check for misclassified bot events.
+Repeat with statistics off and expect no new events.
 Restore the original preference. Use mocked delivery for automated tests.
 Statistics are on by default without a banner. The [Tietosuoja](https://horse.koodattu.dev/#/privacy)
 footer link opens the unmeasured privacy page. Clearing the checkbox opts out

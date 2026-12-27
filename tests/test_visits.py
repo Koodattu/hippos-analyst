@@ -55,6 +55,17 @@ class VisitTests(unittest.TestCase):
                                  'type': 'pageview', 'pathname': '/horse'})
         self.client.close.assert_called_once()
 
+    def test_preserves_browser_negotiation_and_fetch_metadata_for_classification(self):
+        headers = {'Accept': '*/*', 'Accept-Encoding': 'gzip, br', 'Accept-Language': 'fi-FI,fi;q=0.9',
+                   'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors'}
+        env = {'HTTP_' + key.upper().replace('-', '_'): value for key, value in headers.items()}
+        self.assertEqual(self.post(**env, HTTP_COOKIE='private', HTTP_ORIGIN='https://horse.koodattu.dev'), 204)
+        self.assertEqual(self.client.request.call_args.args[3], {
+            **headers, 'Content-Type': 'application/json', 'X-Real-IP': '192.0.2.15', 'User-Agent': 'Example browser',
+        })
+        self.assertEqual(self.post(HTTP_ACCEPT='value\r\nCookie: private'), 400)
+        self.assertEqual(self.client.request.call_count, 1)
+
     def test_accepts_missing_render_time_and_partial_document_metrics(self):
         self.assertEqual(self.post(), 204)
         self.assertNotIn('properties', json.loads(self.client.request.call_args.args[2]))
