@@ -20,6 +20,9 @@ from . import coverage, directory_index, insights, packing, warm
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
+          "/favicon.ico": ("favicon.ico", "image/x-icon"),
+          "/icon.svg": ("icon.svg", "image/svg+xml"),
+          "/apple-icon.png": ("apple-icon.png", "image/png"),
           "/model.mjs": ("model.mjs", "text/javascript"), "/styles.css": ("styles.css", "text/css"),
           "/reports.mjs": ("reports.mjs", "text/javascript"),
           "/visits.mjs": ("visits.mjs", "text/javascript"),

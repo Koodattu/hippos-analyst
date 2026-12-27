@@ -38,6 +38,16 @@ class DeploymentTests(unittest.TestCase):
             # The page names its files by content. Only the current name may be kept for good.
             page = request('/')
             self.assertEqual(page[1]['Cache-Control'], 'private, no-cache')
+            for path, mime, signature in (
+                ('/favicon.ico', 'image/x-icon', b'\x00\x00\x01\x00'),
+                ('/icon.svg', 'image/svg+xml', b'<svg'),
+                ('/apple-icon.png', 'image/png', b'\x89PNG'),
+            ):
+                self.assertIn(f'href="{path}"'.encode(), page[2])
+                status, headers, icon = request(path)
+                self.assertEqual((status, headers['Content-Type']), (200, mime))
+                self.assertTrue(icon.startswith(signature))
+
             named = re.search(rb'src="(/assets/[0-9a-f]{16}/app\.mjs)"', page[2])[1].decode()
             self.assertNotRegex(page[2], rb'(href|src)="/[\w-]+\.(js|mjs|css)"')
             status, headers, content = request(named)
