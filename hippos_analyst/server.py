@@ -1,4 +1,4 @@
-"""Read-only browser and WSGI application for the archive. No upstream requests."""
+"""Read-only archive browser with an optional website statistics endpoint."""
 
 import hashlib
 import json
@@ -14,7 +14,7 @@ from wsgiref.simple_server import WSGIServer, make_server as make_wsgi_server
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from . import analytics, api, toto, browse, tracks, photos, prediction_store, prediction_results, race_results
+from . import analytics, api, toto, browse, tracks, photos, prediction_store, prediction_results, race_results, visits
 from .person_names import PersonNames, ScopedNames
 from . import coverage, directory_index, insights, packing, warm
 
@@ -632,9 +632,8 @@ def application(db_path, trusted_hosts=(), prepare=False):
         host, separator, port = environ.get('HTTP_HOST', '').lower().partition(':')
         method = environ['REQUEST_METHOD']
         path = environ['PATH_INFO']
-        connect = "connect-src 'self' https://analytics.koodattu.dev/api/track; " if host == 'horse.koodattu.dev' else ''
         headers = [('X-Content-Type-Options', 'nosniff'), ('Content-Security-Policy',
-            f"default-src 'self'; {connect}style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")]
+            "default-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")]
         cache = 'no-store'
         if prepare:
             shared.start()
@@ -643,6 +642,13 @@ def application(db_path, trusted_hosts=(), prepare=False):
             path = named[2]
         if host not in hosts or (separator and not port.isdecimal()):
             status, body, mime = 403, b'{"error":"forbidden"}', 'application/json'
+        elif path == '/visit':
+            if method == 'POST':
+                status = visits.collect(environ)
+            else:
+                status = 405
+                headers.append(('Allow', 'POST'))
+            body, mime = b'', 'text/plain'
         elif method not in ('GET', 'HEAD'):
             status, body, mime = 405, b'Method not allowed', 'text/plain'
             headers.append(('Allow', 'GET, HEAD'))
@@ -667,7 +673,7 @@ def application(db_path, trusted_hosts=(), prepare=False):
                 if tag in (v.strip() for v in environ.get('HTTP_IF_NONE_MATCH', '').split(',')):
                     status = 304
         headers.append(('Cache-Control', cache))
-        if status != 304:
+        if status not in (204, 304):
             headers.extend([('Content-Type', mime if mime.startswith('image/') else mime + '; charset=utf-8'),
                             ('Content-Length', str(len(body)))])
         start_response(f'{status} {HTTPStatus(status).phrase}', headers)

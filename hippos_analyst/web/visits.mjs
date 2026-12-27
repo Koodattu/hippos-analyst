@@ -1,12 +1,10 @@
-// Public site ID. Clear it to disable measurement for this release.
-const siteId = '72b4e0931915';
 const hostname = 'horse.koodattu.dev';
 const choiceKey = 'hippos.visits.v1';
 const sections = new Set(['home', 'calendar', 'meeting', 'tracks', 'track', 'horses', 'horse',
   'people', 'person', 'party', 'analytics', 'predictions', 'coverage', 'saved']);
 
 export function visits(win, showChoice) {
-  if (!siteId || win.location.origin !== 'https://' + hostname) return null;
+  if (win.location.origin !== 'https://' + hostname) return null;
   const { document, navigator, performance } = win;
   let storageFailed = false;
   function preference() {
@@ -27,10 +25,10 @@ export function visits(win, showChoice) {
   function send(event) {
     if (!allowed()) return;
     requests ??= new AbortController();
-    win.fetch('https://analytics.koodattu.dev/api/track', {
+    win.fetch('/visit', {
       method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
       headers: { 'Content-Type': 'application/json' }, keepalive: true, signal: requests.signal,
-      body: JSON.stringify({ site_id: siteId, hostname, ...event }),
+      body: JSON.stringify(event),
     }).catch(() => {}); // Never retry or interrupt browsing when collection is blocked.
   }
 
@@ -38,8 +36,7 @@ export function visits(win, showChoice) {
     if (!pending || document.visibilityState !== 'visible' || !allowed()) return;
     const { pathname, duration } = pending;
     pending = null;
-    const properties = duration === undefined ? undefined : JSON.stringify({ render_ms: duration });
-    send({ type: 'pageview', pathname, properties });
+    send({ type: 'pageview', pathname, render_ms: duration });
     if (documentTiming) {
       entry = pathname;
       documentTiming = false;

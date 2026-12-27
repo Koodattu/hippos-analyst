@@ -59,7 +59,8 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual((status, headers['Content-Type']), (200, 'text/javascript; charset=utf-8'))
             self.assertNotIn('analytics.koodattu.dev', page[1]['Content-Security-Policy'])
             policy = request('/', host='horse.koodattu.dev')[1]['Content-Security-Policy']
-            self.assertIn("connect-src 'self' https://analytics.koodattu.dev/api/track;", policy)
+            self.assertIn("connect-src 'self';", policy)
+            self.assertNotIn('analytics.koodattu.dev', policy)
             self.assertIn("default-src 'self';", policy)
             for path in re.findall(rb'(?:href|src)="(/assets/[^"]+)"', page[2]):
                 self.assertEqual(request(path.decode())[0], 200)

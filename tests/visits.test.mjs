@@ -54,12 +54,12 @@ test('a saved refusal remains effective until re-enabled without replay or priva
   assert.deepEqual(states, ['no', 'yes']);
   assert.equal(events.length, 1);
   const [event] = events;
-  assert.equal(event.url, 'https://analytics.koodattu.dev/api/track');
+  assert.equal(event.url, '/visit');
   assert.equal(event.credentials, 'omit');
   assert.equal(event.referrerPolicy, 'no-referrer');
   assert.equal(event.redirect, 'error');
   assert.deepEqual(event.body, {
-    site_id: '72b4e0931915', hostname: 'horse.koodattu.dev', type: 'pageview', pathname: '/horse',
+    type: 'pageview', pathname: '/horse',
   });
   tracker.commit('private/name');
   assert.equal(events.length, 1);
@@ -93,9 +93,9 @@ test('first paint may arrive late and belongs to the entry page exactly once', (
     ['pageview', '/horses'], ['performance', '/horses'], ['pageview', '/horse'],
     ['pageview', '/horse'], ['pageview', '/horse'],
   ]);
-  assert.deepEqual(JSON.parse(events[0].body.properties), { render_ms: 61 });
+  assert.deepEqual(events[0].body, { type: 'pageview', pathname: '/horses', render_ms: 61 });
   assert.deepEqual(events[1].body, {
-    site_id: '72b4e0931915', hostname: 'horse.koodattu.dev', type: 'performance',
+    type: 'performance',
     pathname: '/horses', ttfb: 54, fcp: 192,
   });
 });
