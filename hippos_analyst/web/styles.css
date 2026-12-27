@@ -82,13 +82,14 @@ main:focus, .selected-race:focus { outline: none; }
 .app-header .icon-button { color: var(--bar-muted); }
 :root:not([data-theme=dark]) .theme-toggle .icon:nth-of-type(2), :root[data-theme=dark] .theme-toggle .icon:nth-of-type(1) { display: none; }
 main { max-width: 1840px; margin-inline: auto; padding: 20px 20px 40px; min-height: var(--preserved-height,calc(100dvh - var(--header) - var(--tabs))); }
-.visit-prompt, .visit-preference { padding: 12px max(16px,calc(50% - 900px)); font-size: 14px; }
-.visit-prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--line); }
-.visit-prompt summary { color: var(--accent); }
-.visit-prompt details, .visit-preference details { max-width: 72ch; }
-.visit-preference { color: var(--muted); padding-bottom: calc(var(--tabs) + 16px); }
-.visit-preference summary, .visit-preference label { padding-block: 10px; }
-.visit-preference label { display: block; color: var(--text); cursor: pointer; }
+.privacy-link { text-align: center; padding-bottom: calc(var(--tabs) + 12px); }
+.privacy-link a { display: inline-block; padding: 12px; color: var(--muted); font-size: 14px; }
+.privacy-link a:hover, .privacy a { text-decoration: underline; text-underline-offset: 3px; }
+.privacy { max-width: 68ch; margin-inline: auto; line-height: 1.6; }
+.privacy h2 { margin-top: 24px; }
+.privacy p:not(:empty) { margin-top: 12px; }
+.privacy label { display: inline-flex; gap: 8px; align-items: center; padding-block: 12px; font-weight: 600; cursor: pointer; }
+.privacy a { color: var(--accent); }
 .tab-bar { display: none; }
 .more-menu { width: min(100vw - 16px,420px); margin: 0; padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); inset: auto 8px calc(var(--tabs) + 8px) auto; }
 .more-menu .nav-link { width: 100%; min-height: 48px; padding-inline: 14px; gap: 14px; font-size: 16px; }

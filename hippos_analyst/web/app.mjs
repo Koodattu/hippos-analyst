@@ -11,7 +11,7 @@ import { fi as t } from './locales/fi.mjs';
 import { escapeHtml as e, localDay, addDays, route, parseRoute, dateRange, orderEntries, coverageState, kilometerTime, isWinner, hasResult, resultText, calendarSelection, calendarParams, calendarPage, raceOrder, horseReturnRoute, personReturnRoute, personReference, compareFollowed, returnContext, sameView, visibleForecast, runnerPrediction, runnerMarket, equipmentCodes, nextSort, calendarRaceRoute, showRaceDistance, podiumPlace, raceState, byStartTime } from './model.mjs';
 
 const app = document.querySelector('#app');
-let traffic;
+const traffic = visits(window, showPreference);
 app.addEventListener('error', handlePhotoError, true);
 let overview, overviewRead, clockOffset, controller, generation = 0, currentRace, currentJourney, renderedRoute, searchTimer;
 const todayInFinland = () => localDay(new Date(Date.now() + clockOffset));
@@ -61,46 +61,38 @@ function shell() {
       <button type="button" class="icon-button theme-toggle" data-theme-toggle aria-label="${e(t.themeDark)}">${themeIcons}</button></div>
     </header>
     <main id="main" tabindex="-1"><div class="loading" role="status">${e(t.loading)}</div></main>
+    <footer class="privacy-link">${link('privacy', {}, e(t.privacy))}</footer>
     <nav class="tab-bar" aria-label="${e(t.primaryNav)}">${home}${calendar}
       <button type="button" class="nav-link tab-search" data-open-search><span>${icon('search')}</span><span>${e(t.searchOpen)}</span></button>${horses}
       <button type="button" class="nav-link" popovertarget="more-menu">${icon('more')}<span>${e(t.more)}</span></button></nav>
     <nav id="more-menu" class="more-menu" popover aria-label="${e(t.more)}">${pages.filter(([target])=>!tabBar.includes(target)).map(item).join('')}
       <div class="menu-extras">${extras.map(item).join('')}<button type="button" class="nav-link theme-toggle" data-theme-toggle>${themeIcons}<span>${e(t.themeDark)}</span></button></div></nav>
     ${searchDialog()}<div id="chart-tip" role="status" hidden></div>`;
-  traffic = visitPreference();
   markTheme();
   bindSearch({today:todayInFinland, tracks:()=>overview?.tracks || {}});
 }
 
-function visitPreference() {
-  const main = document.querySelector('#main');
-  const prompt = document.createElement('aside');
-  prompt.className = 'visit-prompt';
-  prompt.innerHTML = `<div>${e(t.visitsQuestion)}<details><summary>${e(t.visits)}</summary>${e(t.visitsInfo)}</details></div>
-    <div><button class="button" type="button" value="no">${e(t.visitsDecline)}</button>
-    <button class="button" type="button" value="yes">${e(t.visitsAllow)}</button></div>`;
-  const footer = document.createElement('footer');
-  footer.className = 'visit-preference';
-  footer.innerHTML = `<details><summary>${e(t.visits)}</summary><p>${e(t.visitsInfo)}</p>
-    <label><input type="checkbox"> ${e(t.visitsEnabled)}</label></details><div role="status"></div>`;
-  const checkbox = footer.querySelector('input');
-  const tracker = visits(window, choice => {
-    prompt.hidden = choice !== null;
-    footer.hidden = choice === null || choice === 'blocked';
-    checkbox.checked = choice === 'yes';
-    checkbox.disabled = choice === 'failed';
-    footer.querySelector('[role=status]').textContent = choice === 'failed' ? t.visitsFailed : '';
-  });
-  if (!tracker) return;
-  main.before(prompt);
-  main.after(footer);
-  prompt.addEventListener('click', event => {
-    if (!event.target.matches('button')) return;
-    tracker.choose(event.target.value === 'yes');
-    main.focus({preventScroll:true});
-  });
-  checkbox.addEventListener('change', () => tracker.choose(checkbox.checked));
-  return tracker;
+function privacyView() {
+  const email = 'juha@ala-ranta.la';
+  return `<article class="privacy">${header(t.privacy)}
+    <h2>${e(t.visits)}</h2>
+    <p>${e(t.visitsPurpose)}</p>
+    ${traffic ? `<div><label><input id="visit-choice" type="checkbox"> ${e(t.visitsEnabled)}</label>
+      <p role="status" id="visit-status"></p></div>` : ''}
+    <p>${e(t.visitsInfo)}</p>
+    <p>${e(t.visitsRetention)}</p>
+    <h2>${e(t.browserStorage)}</h2><p>${e(t.storageInfo)}</p>
+    <h2>${e(t.privacyContact)}</h2><p>${e(t.privacyRequests)} <a href="mailto:${email}">${email}</a>. ${e(t.privacyComplaint)}</p>
+  </article>`;
+}
+
+function showPreference(choice) {
+  const checkbox = document.querySelector('#visit-choice');
+  if (!checkbox) return;
+  checkbox.checked = choice === 'yes';
+  checkbox.disabled = choice === 'blocked' || choice === 'failed';
+  document.querySelector('#visit-status').textContent =
+    choice === 'blocked' ? t.visitsBlocked : choice === 'failed' ? t.visitsFailed : '';
 }
 
 function markTheme() {
@@ -753,6 +745,11 @@ function submitFilters(form) {
 function bind() {
   const main = document.querySelector('#main');
   applySizes(main);
+  const preference = main.querySelector('#visit-choice');
+  if (preference) {
+    showPreference(traffic.preference());
+    preference.addEventListener('change', () => traffic.choose(preference.checked));
+  }
   if (currentJourney) bindJourney(main,currentJourney);
   document.querySelector('#insight-filter select')?.addEventListener('change',event=>{
     const year = event.target.value;
@@ -1016,13 +1013,15 @@ async function render(focus = false) {
   try {
     // Keep Helsinki time anchored to the server. Only the archive page shows the
     // totals, so other pages refresh them alongside their own request.
-    if (!overview || name === 'coverage') {
-      await readOverview();
-      if (turn !== generation) return;
-    } else if (Date.now() - overviewRead > 60000) readOverview().catch(() => {});
+    if (name !== 'privacy') {
+      if (!overview || name === 'coverage') {
+        await readOverview();
+        if (turn !== generation) return;
+      } else if (Date.now() - overviewRead > 60000) readOverview().catch(() => {});
+    }
     previewCache.clear();
     currentJourney = null;
-    const views = { home: homeView, analytics: analyticsView, predictions: predictionResultsView, calendar: calendarView, meeting: meetingView, tracks: tracksView, track: trackView, horses: horsesView, horse: horseView, saved: savedView, coverage: coverageView, people: peopleView, person: personView, party: partyView };
+    const views = { home: homeView, privacy: privacyView, analytics: analyticsView, predictions: predictionResultsView, calendar: calendarView, meeting: meetingView, tracks: tracksView, track: trackView, horses: horsesView, horse: horseView, saved: savedView, coverage: coverageView, people: peopleView, person: personView, party: partyView };
     if (!views[name]) throw Object.assign(new Error('Unknown page'), { status: 404 });
     const content = await views[name](params);
     if (turn !== generation) return;

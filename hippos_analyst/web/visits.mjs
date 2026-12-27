@@ -13,7 +13,7 @@ export function visits(win, showChoice) {
     if (navigator.globalPrivacyControl || navigator.doNotTrack === '1' || win.doNotTrack === '1') return 'blocked';
     if (storageFailed) return 'failed';
     try {
-      return win.localStorage.getItem(choiceKey);
+      return win.localStorage.getItem(choiceKey) ?? 'yes';
     } catch {
       return 'blocked';
     }
@@ -69,7 +69,7 @@ export function visits(win, showChoice) {
       requests?.abort();
       requests = null;
       showChoice(choice);
-      // A new opt-in counts only the page currently on screen.
+      // Re-enabling statistics never replays previous pages.
       if (allowed() && current) pending = { pathname: current };
     }
     if (document.visibilityState !== 'visible') {
@@ -89,6 +89,7 @@ export function visits(win, showChoice) {
   });
 
   return {
+    preference,
     choose(enabled) {
       try {
         win.localStorage.setItem(choiceKey, enabled ? 'yes' : 'no');
@@ -105,6 +106,7 @@ export function visits(win, showChoice) {
       reportLoad();
       current = sections.has(name) ? '/' + name : null;
       pending = null;
+      if (!current) documentTiming = false;
       if (!current || !allowed()) return;
       const duration = started === undefined || document.visibilityState !== 'visible'
         ? undefined : Math.round(performance.now() - started);

@@ -27,8 +27,22 @@ function browser(choice, origin = 'https://horse.koodattu.dev') {
   return { win, tracker, events, states, visible };
 }
 
-test('permission starts at the current section without replay or private fields', () => {
-  const { tracker, events, states, visible } = browser(null);
+test('a fresh visit counts without a stored choice and respects a later opt-out', () => {
+  const { tracker, events, states, win, visible } = browser(null);
+  tracker.commit('home', tracker.start());
+  assert.deepEqual(states, ['yes']);
+  assert.equal(win.localStorage.getItem('hippos.visits.v1'), null);
+  assert.deepEqual(events.map(event => event.body.pathname), ['/home']);
+  tracker.choose(false);
+  assert.equal(win.localStorage.getItem('hippos.visits.v1'), 'no');
+  tracker.commit('calendar');
+  visible(false);
+  visible(true);
+  assert.equal(events.length, 1);
+});
+
+test('a saved refusal remains effective until re-enabled without replay or private fields', () => {
+  const { tracker, events, states, visible } = browser('no');
   assert.equal(tracker.start(), undefined);
   tracker.commit('home');
   tracker.choose(false);
@@ -37,7 +51,7 @@ test('permission starts at the current section without replay or private fields'
   tracker.choose(true);
   visible(false);
   visible(true);
-  assert.deepEqual(states, [null, 'no', 'yes']);
+  assert.deepEqual(states, ['no', 'yes']);
   assert.equal(events.length, 1);
   const [event] = events;
   assert.equal(event.url, 'https://analytics.koodattu.dev/api/track');
@@ -49,6 +63,19 @@ test('permission starts at the current section without replay or private fields'
   });
   tracker.commit('private/name');
   assert.equal(events.length, 1);
+});
+
+test('privacy pages and changes made there never produce views or transfer load timings', () => {
+  const { tracker, events, visible } = browser(null);
+  tracker.commit('privacy', tracker.start());
+  tracker.choose(false);
+  tracker.choose(true);
+  visible(false);
+  visible(true);
+  assert.deepEqual(events, []);
+  tracker.commit('calendar', tracker.start());
+  visible(false);
+  assert.deepEqual(events.map(({body}) => [body.type, body.pathname]), [['pageview', '/calendar']]);
 });
 
 test('first paint may arrive late and belongs to the entry page exactly once', () => {
